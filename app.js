@@ -60,19 +60,22 @@
  function idsAccountValid(t,acs){const exists=id=>acs.some(a=>a.id===id);return t.type==='income'?exists(t.to):t.type==='expense'?exists(t.from):exists(t.from)&&exists(t.to)&&t.from!==t.to}
  // Don't report a successful edit (or overwrite live data) if storage refuses the write.
  async function commit(next, restore=false){
-   if(readError)return false;
+   saveFailure=genericFailure;
+   if(readError){saveFailure=conflictFailure;return false;}
    try {
      return await navigator.locks.request(storageKey,async()=>{
-       if(localStorage.getItem(storageKey)!==snapshot)throw Error('Archivio modificato in altra scheda: ricarica.');
+       if(localStorage.getItem(storageKey)!==snapshot){readError=true;saveFailure=conflictFailure;return false;}
        next=validateState(next);
        const encoded=JSON.stringify(await Vault.sealLocal(next,key));
        localStorage.setItem(storageKey,encoded);snapshot=encoded;state=next;
        syncCalendar();render();return true;
      });
-   }catch(e){return false;}
+   }catch(e){saveFailure=e?.name==='QuotaExceededError'?'Spazio di archiviazione insufficiente. Salvataggio non riuscito.':genericFailure;return false;}
  }
  window.addEventListener('storage',e=>{if(e.key===storageKey||e.key===null){readError=true;notify('Archivio cambiato in altra scheda. Ricarica prima di continuare.');}});
- const saveFailure='Salvataggio non riuscito. I dati precedenti sono rimasti invariati. Verifica lo spazio disponibile o ricarica se hai aperto altre schede.';
+ const genericFailure='Salvataggio non riuscito. Ricarica e verifica i dati prima di riprovare.';
+ const conflictFailure='Archivio modificato in un’altra scheda. Ricarica la pagina prima di salvare nuovamente.';
+ let saveFailure=genericFailure;
  function notify(s){const t=el('toast');t.textContent=s;t.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible'),3400)}
  function post(t,apply){
    const n=toCents(t.amount);
