@@ -39,3 +39,9 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
  });
  void check(true);
 })();
+
+(() => {
+ const dark=matchMedia('(prefers-color-scheme: dark)');
+ const sync=()=>{document.documentElement.style.colorScheme=dark.matches?'dark':'light';};
+ sync();dark.addEventListener('change',sync);
+})();
