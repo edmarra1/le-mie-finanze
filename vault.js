@@ -24,7 +24,10 @@ const Vault=(()=>{
  async function archive(write){
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('graphite-archive',1);r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Archivio bloccato'));});
    try{return await new Promise((resolve,reject)=>{
-     const t=db.transaction('records',write===undefined?'readonly':'readwrite'),s=t.objectStore('records');
+     let t;
+     if(write===undefined)t=db.transaction('records','readonly');
+     else {try{t=db.transaction('records','readwrite',{durability:'strict'})}catch(e){if(!(e instanceof TypeError))throw e;t=db.transaction('records','readwrite')}}
+     const s=t.objectStore('records');
      let result;const q=write===undefined?s.get('current'):s.put(write,'current');
      q.onsuccess=()=>{result=q.result};t.oncomplete=()=>resolve(result);t.onabort=()=>reject(t.error);t.onerror=()=>reject(t.error);
    });}finally{db.close();}

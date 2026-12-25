@@ -44,10 +44,11 @@
  let state;let currentPage='home';let chosenType='expense';let editingTxn=null;let editingAccount=null;let toastTimer;let readError=false;
  const validDate=s=>typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s && s.slice(0,4)!=='0000';
  const validMoney=n=>typeof n==='number' && Number.isFinite(n) && Math.abs(n)<=1e9 && Math.abs(n*100-Math.round(n*100))<0.0001;
- let snapshot, key, primary, mirror, fresh=false, mirrorOK=false;
+ let snapshot, key, primary, mirror, fresh=false, mirrorOK=false, committing=false;
+ let archiveOrigin='non rilevato';
  function storageStatus(){
    const e=el('archiveStatus');if(!e)return;
-   e.textContent=primary?'Ultimo salvataggio: '+new Date(primary.savedAt).toLocaleString('it-IT')+' · IndexedDB attivo · '+(mirrorOK?'copia secondaria verificata':'copia secondaria non disponibile')+' · Revisioni precedenti: '+primary.history.length:'Nessun archivio trovato. Se avevi dati, importa un backup prima di creare conti.';
+   e.textContent='Origine apertura: '+archiveOrigin+' · '+(primary?'Ultimo salvataggio: '+new Date(primary.savedAt).toLocaleString('it-IT')+' · IndexedDB attivo · '+(mirrorOK?'copia secondaria verificata':'copia secondaria non disponibile')+' · Revisioni precedenti: '+primary.history.length:'Nessun archivio trovato. Se avevi dati, importa un backup prima di creare conti.');
  }
  function readMirror(){try{return localStorage.getItem(storageKey)}catch{return undefined}}
  function writeMirror(encoded){try{localStorage.setItem(storageKey,encoded);return localStorage.getItem(storageKey)===encoded}catch{return false}}
@@ -64,6 +65,7 @@
    await navigator.locks.request(storageKey,async()=>{
      primary=await Vault.archive();mirror=readMirror();
      if(primary!==undefined){
+       archiveOrigin=mirror==null?'IndexedDB (secondaria assente)':'IndexedDB';
        if(!primary||typeof primary.encoded!=='string'||!Array.isArray(primary.history)||!Number.isFinite(primary.savedAt))throw Error('Archivio principale non valido');
        key=await Vault.localKey(false);
        state=validateState(await Vault.openLocal(JSON.parse(primary.encoded),key));
@@ -71,6 +73,7 @@
        snapshot=primary.encoded;
        mirrorOK=writeMirror(snapshot);mirror=readMirror();
      }else if(mirror!=null){
+       archiveOrigin='localStorage (migrazione o recupero)';
        const old=JSON.parse(mirror),encrypted=old?.format==='graphite-local';
        if(old?.format==='graphite-vault')throw Error('Importa un backup della versione precedente.');
        key=await Vault.localKey(!encrypted);
@@ -80,7 +83,9 @@
        mirrorOK=writeMirror(snapshot);mirror=readMirror();
      }else{
        if(mirror===undefined)throw Error('Copia secondaria non leggibile');
-       key=await Vault.localKey(true);state=emptyData();snapshot=null;fresh=true;
+       key=await Vault.localKey(false).catch(e=>{if(e.message.startsWith('Chiave locale mancante:'))return null;throw e});
+       archiveOrigin=key?'chiave presente, archivi assenti':'nessuna chiave e nessun archivio';
+       state=emptyData();snapshot=null;fresh=true;
      }
    });
  } catch(e){document.body.replaceChildren(Object.assign(document.createElement('p'),{textContent:'Archivio non aperto. Nessun ripristino automatico rischioso. '+e.message+' Ricarica per riprovare.'}));return;}
@@ -108,22 +113,24 @@
  // Don't report a successful edit (or overwrite live data) if storage refuses the write.
  async function commit(next, restore=false){
    saveFailure=genericFailure;
-   if(readError){saveFailure=conflictFailure;return false;}
+   if(readError||committing){saveFailure=conflictFailure;return false;}
    if(fresh&&!restore&&!confirm('Nessun archivio trovato. Se avevi dati, annulla e importa il backup. Creare un nuovo archivio?'))return false;
+   committing=true;
    try {
      return await navigator.locks.request(storageKey,async()=>{
        const current=await Vault.archive(),secondary=readMirror();
        if((current?.encoded??null)!==snapshot||secondary!==mirror){readError=true;saveFailure=conflictFailure;return false;}
        next=validateState(next);
+       if(!key)key=await Vault.localKey(true);
        const encoded=JSON.stringify(await Vault.sealLocal(next,key));
        primary=await persistArchive(encoded,current);
        snapshot=encoded;state=next;fresh=false;
        mirrorOK=writeMirror(encoded);mirror=readMirror();
        storageStatus();syncCalendar();render();
-       if(!mirrorOK)alert('Salvato in IndexedDB, ma copia secondaria non disponibile. Esporta un backup.');
+       if(!mirrorOK){readError=true;alert('Salvato in IndexedDB, ma copia secondaria non disponibile. Esporta un backup e riapri prima di altri salvataggi.');}
        return true;
      });
-   }catch(e){readError=true;saveFailure='Salvataggio non verificato. Ricarica e controlla i dati prima di riprovare.';return false;}
+   }catch(e){readError=true;saveFailure='Salvataggio non verificato. Ricarica e controlla i dati prima di riprovare.';return false;}finally{committing=false;}
  }
  window.addEventListener('storage',e=>{if(e.key===storageKey||e.key===null){readError=true;notify('Archivio cambiato in altra scheda. Ricarica prima di continuare.');}});
  const genericFailure='Salvataggio non riuscito. Ricarica e verifica i dati prima di riprovare.';
@@ -566,7 +573,8 @@
      (account.includeInBudget?' · Incluso nel budget':' · Escluso dal budget'));
  });
  async function exportData(protectedBackup=false){
-  if(readError||!state.accounts.length)return;
+  if(!state.accounts.length)return;
+  if(readError&&!confirm('Esportare la copia attualmente visualizzata? Potrebbe non essere la revisione più recente.'))return;
   let json=JSON.stringify(state);if(protectedBackup){const password=prompt('Password del backup (almeno 12 caratteri, non recuperabile)');if(!password||password.length<12||password!==prompt('Conferma password backup'))return notify('Backup annullato');try{const s=crypto.getRandomValues(new Uint8Array(16));json=JSON.stringify(await Vault.seal(state,await Vault.derive(password,s),s));}catch(e){return notify('Cifratura non riuscita');}}const filename=`finanze-backup-${protectedBackup?'protetto-':''}${localDate()}.json`;if(window.AndroidBackup&&typeof AndroidBackup.exportJson==='function'){AndroidBackup.exportJson(json);return}
   if(typeof File==='function' && navigator.share && navigator.canShare){
     const file=new File([json],filename,{type:'application/json'});
