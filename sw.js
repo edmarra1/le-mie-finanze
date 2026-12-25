@@ -1,6 +1,6 @@
 'use strict';
 const PREFIX='graphite-pwa:'+self.registration.scope+':';
-const CACHE=PREFIX+'1.1.2';
+const CACHE=PREFIX+'1.1.3';
 const FILES=['./','./index.html','./manifest.webmanifest','./pwa.js','./vault.js','./app.js','./icon-180.png','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'}))))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE).map(k=>caches.delete(k))))));
