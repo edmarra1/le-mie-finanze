@@ -46,6 +46,7 @@
  const validMoney=n=>typeof n==='number' && Number.isFinite(n) && Math.abs(n)<=1e9 && Math.abs(n*100-Math.round(n*100))<0.0001;
  let snapshot, key, primary, mirror, fresh=false, mirrorOK=false, committing=false;
  let archiveOrigin='non rilevato';
+ let checkingArchive=false;
  function storageStatus(){
    const e=el('archiveStatus');if(!e)return;
    e.textContent='Origine apertura: '+archiveOrigin+' · '+(primary?'Ultimo salvataggio: '+new Date(primary.savedAt).toLocaleString('it-IT')+' · IndexedDB attivo · '+(mirrorOK?'copia secondaria verificata':'copia secondaria non disponibile')+' · Revisioni precedenti: '+primary.history.length:'Nessun archivio trovato. Se avevi dati, importa un backup prima di creare conti.');
@@ -71,7 +72,7 @@
        state=validateState(await Vault.openLocal(JSON.parse(primary.encoded),key));
        if(mirror!=null&&mirror!==primary.encoded&&!primary.history.some(h=>h.encoded===mirror))throw Error('Copie divergenti: conservate senza sovrascrittura.');
        snapshot=primary.encoded;
-       mirrorOK=writeMirror(snapshot);mirror=readMirror();
+       mirrorOK=mirror===snapshot||writeMirror(snapshot);mirror=readMirror();
      }else if(mirror!=null){
        archiveOrigin='localStorage (migrazione o recupero)';
        const old=JSON.parse(mirror),encrypted=old?.format==='graphite-local';
@@ -113,7 +114,7 @@
  // Don't report a successful edit (or overwrite live data) if storage refuses the write.
  async function commit(next, restore=false){
    saveFailure=genericFailure;
-   if(readError||committing){saveFailure=conflictFailure;return false;}
+   if(readError||committing||checkingArchive){saveFailure=conflictFailure;return false;}
    if(fresh&&!restore&&!confirm('Nessun archivio trovato. Se avevi dati, annulla e importa il backup. Creare un nuovo archivio?'))return false;
    committing=true;
    try {
@@ -132,6 +133,21 @@
      });
    }catch(e){readError=true;saveFailure='Salvataggio non verificato. Ricarica e controlla i dati prima di riprovare.';return false;}finally{committing=false;}
  }
+ async function verifyOnResume(){
+   if(checkingArchive||committing||readError||fresh)return;
+   checkingArchive=true;
+   try{await navigator.locks.request(storageKey,async()=>{
+     const current=await Vault.archive(),secondary=readMirror();
+     if(current?.encoded!==snapshot||secondary!==snapshot){
+       readError=true;mirrorOK=false;
+       const status=el('archiveStatus');if(status)status.textContent='Archivio cambiato o copia mancante durante la sospensione. Esporta i dati visualizzati e riapri prima di salvare.';
+       notify('Archivio da verificare: salvataggi sospesi.');
+     }else{mirrorOK=true;storageStatus();}
+   });}catch{readError=true;mirrorOK=false;const status=el('archiveStatus');if(status)status.textContent='Verifica archivio non riuscita. Esporta un backup e riapri.';}
+   finally{checkingArchive=false;}
+ }
+ window.addEventListener('pageshow',()=>{void verifyOnResume()});
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void verifyOnResume()});
  window.addEventListener('storage',e=>{if(e.key===storageKey||e.key===null){readError=true;notify('Archivio cambiato in altra scheda. Ricarica prima di continuare.');}});
  const genericFailure='Salvataggio non riuscito. Ricarica e verifica i dati prima di riprovare.';
  const conflictFailure='Archivio modificato in un’altra scheda. Ricarica la pagina prima di salvare nuovamente.';
