@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src https://edmarra1.github.io/le-mie-finanze/icon-192.png https://edmarra1.github.io/le-mie-finanze/icon-512.png; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f4f4f4"><meta name="description" content="Gestisci spese, entrate, conti bancari e contanti, in modo semplice e privato.">
+<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#181818" media="(prefers-color-scheme: dark)"><meta name="description" content="Gestisci spese, entrate, conti bancari e contanti, in modo semplice e privato.">
 
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-180.png">
@@ -138,14 +138,15 @@ summary:focus-visible {outline:2px solid currentColor;outline-offset:2px}
 
 .app{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(125px + env(safe-area-inset-bottom));padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}
 .filter-bar input,.filter-bar select,.period{font-size:16px}
+html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;padding:0;text-align:inherit;cursor:pointer}.balance-toggle:focus-visible{outline:2px solid currentColor}.round svg{width:22px;height:22px}.btn:disabled{opacity:.45;cursor:default}.account-full .account-side .balance-toggle{margin-top:0}.hero-amount.balance-toggle{display:block}.account-amount.balance-toggle{display:block}
 </style>
 </head>
 <body>
 <main class="app">
  <header class="top">
-  <div class="brand"><div class="logo">€</div><div><div class="brand-name">Le mie finanze</div><div class="brand-caption">Graphite · PWA 1.1.3</div></div></div>
+  <div class="brand"><div class="logo">€</div><div><div class="brand-name">Le mie finanze</div><div class="brand-caption">Graphite · PWA 1.1.4</div></div></div>
   <div class="shortcuts">
-   <button class="round" id="backupShortcut" aria-label="Backup e impostazioni" title="Backup e impostazioni">⚙</button></div>
+   <button class="round" id="privacyToggle" type="button" aria-label="Nascondi saldi" aria-pressed="false"></button><button class="round" id="backupShortcut" aria-label="Backup e impostazioni" title="Backup e impostazioni">⚙</button></div>
  </header>
  <p id="storageWarning" class="form-error panel" role="alert" hidden>Impossibile leggere i dati salvati. Le modifiche sono bloccate per evitare sovrascritture. Ripristina un backup valido da Conti.</p>
  <section id="page-home">
@@ -155,7 +156,7 @@ summary:focus-visible {outline:2px solid currentColor;outline-offset:2px}
   </div>
   <div class="hero">
    <div class="hero-label">Saldo totale attuale</div>
-   <div class="hero-amount" id="totalBalance">0,00 €</div>
+   <button type="button" class="hero-amount balance-toggle" id="totalBalance" data-toggle-balances aria-label="Mostra o nascondi saldi">•••••• €</button>
    <div class="hero-foot"><span id="heroSummary">0 movimenti</span><span id="accountCount">0 conti</span></div>
   </div>
   <section id="firstUse" class="panel first-use" aria-labelledby="firstUseTitle" hidden>
@@ -278,7 +279,7 @@ summary:focus-visible {outline:2px solid currentColor;outline-offset:2px}
    </label>
    <p class="microcopy" id="budgetChoiceHint">La scelta vale per tutti i mesi. Se togli la spunta, saldo, entrate e spese di questo conto restano fuori dal budget.</p>
   </div>
-  <p class="form-error" id="accountError" role="alert" hidden></p><div class="modal-actions"><button class="btn" type="button" data-close="accountModal">Annulla</button><button class="btn primary" type="submit">Salva conto</button></div></form></div>
+  <p class="form-error" id="accountError" role="alert" hidden></p><div class="modal-actions"><button class="btn" type="button" data-close="accountModal">Annulla</button><button class="btn primary" id="saveAccount" type="submit" disabled>Salva conto</button></div></form></div>
 </dialog>
 <input id="fileImport" type="file" accept="application/json,.json" class="is-hidden">
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
