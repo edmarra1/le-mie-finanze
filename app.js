@@ -96,9 +96,11 @@
   const accounts=v.accounts.map(a=>{
     if(!a||typeof a.id!=='string'||!a.id||a.id.length>100||ids.has(a.id)||typeof a.name!=='string'||!validMoney(a.opening)||!a.name.trim()||a.name.length>45)throw Error('Conto non valido');
     if(a.includeInBudget!==undefined && typeof a.includeInBudget!=='boolean')throw Error('Scelta del budget non valida');
+    if(a.closedOn!=null&&(!validDate(a.closedOn)||!Number.isSafeInteger(a.closedAt)||a.closedAt<0))throw Error('Chiusura conto non valida');
+    if(a.closedOn==null&&a.closedAt!=null)throw Error('Chiusura conto non valida');
     ids.add(a.id);
     return {id:a.id,name:a.name.slice(0,45),type:Object.prototype.hasOwnProperty.call(typeEmoji,a.type)?a.type:'other',
-      opening:toCents(a.opening)/100,includeInBudget:a.includeInBudget};
+      opening:toCents(a.opening)/100,includeInBudget:a.includeInBudget,closedOn:a.closedOn??null,closedAt:a.closedAt??null};
   });
   // Compatibilità con gli archivi precedenti alla 2.2.4. Da qui in poi
   // il calcolo usa soltanto il valore esplicito, anche se il conto cambia nome.
@@ -110,6 +112,7 @@
   ids=new Set();const transactions=v.transactions.map(t=>{if(!t||typeof t.id!=='string'||!t.id||t.id.length>100||ids.has(t.id)||!['income','expense','transfer'].includes(t.type)||!validDate(t.date)||!validMoney(t.amount)||Number(t.amount)<=0||!Number.isInteger(toCents(t.amount))||toCents(t.amount)<=0||!idsAccountValid(t,accounts))throw Error('Movimento non valido');ids.add(t.id);return {id:t.id.slice(0,100),type:t.type,amount:Math.round(Number(t.amount)*100)/100,date:t.date,from:t.type==='income'?null:t.from,to:t.type==='expense'?null:t.to,category:String(t.category||'Altro').slice(0,60),note:String(t.note||'').slice(0,120),created:Number(t.created)||0}});
   return {version:1,accounts,transactions,budgets:Object.fromEntries(Object.entries(v.budgets||{}).filter(([k,n])=>/^\d{4}-\d{2}$/.test(k)&&Number.isFinite(n)&&n>=0)),lastAccount:accounts.some(a=>a.id===v.lastAccount)?v.lastAccount:null};
  }
+ function touchesClosed(t){return state.accounts.some(a=>a.closedOn&&(a.id===t.from||a.id===t.to));}
  function idsAccountValid(t,acs){const exists=id=>acs.some(a=>a.id===id);return t.type==='income'?exists(t.to):t.type==='expense'?exists(t.from):exists(t.from)&&exists(t.to)&&t.from!==t.to}
  // Don't report a successful edit (or overwrite live data) if storage refuses the write.
  async function commit(next, restore=false){
@@ -213,18 +216,22 @@
  let ledgerCache;
  function ledger(){
    if(ledgerCache?.source===state)return ledgerCache;
-   const items=[...state.transactions].sort((a,b)=>
-     a.date.localeCompare(b.date)||Number(a.created||0)-Number(b.created||0));
-   const running=openingBudget('');
-   const monthly=new Map(),history=new Map();
-   for(const t of items){
-     const key=t.date.slice(0,7);
-     if(!monthly.has(key))monthly.set(key,{...running,key});
+   const items=[...state.transactions].sort((a,b)=>a.date.localeCompare(b.date)||Number(a.created||0)-Number(b.created||0));
+   const events=[...items.map(t=>({date:t.date,at:t.created||0,t})),...state.accounts.filter(a=>a.closedOn).map(a=>({date:a.closedOn,at:a.closedAt,a}))].sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at||Number(!!a.a)-Number(!!b.a));
+   const running=Object.fromEntries(state.accounts.map(a=>[a.id,toCents(a.opening)]));
+   const closed=new Set(),monthly=new Map(),history=new Map();
+   function rowFor(key){
+     const included=new Set(state.accounts.filter(a=>a.includeInBudget&&!closed.has(a.id)).map(a=>a.id));
+     const opening=state.accounts.filter(a=>!closed.has(a.id)).reduce((n,a)=>n+running[a.id],0);
+     const excluded=state.accounts.filter(a=>!closed.has(a.id)&&!included.has(a.id)).reduce((n,a)=>n+running[a.id],0);
+     return {key,included,opening,excluded,income:0,transfers:0,spent:0};
+   }
+   for(const e of events){
+     const key=e.date.slice(0,7);
+     if(!monthly.has(key))monthly.set(key,rowFor(key));
      const row=monthly.get(key);
-     budgetEntry(row,t);
-     const {amount,left}=budgetTotals(row);
-     history.set(t.id,{amount,left,outside:outsideBudget(t,row.included)});
-     carryOver(running,t);
+     if(e.a){if(row.included.has(e.a.id))row.transfers-=running[e.a.id];row.included.delete(e.a.id);closed.add(e.a.id);}
+     else{budgetEntry(row,e.t);const {amount,left}=budgetTotals(row);history.set(e.t.id,{amount,left,outside:outsideBudget(e.t,row.included)});post(e.t,(id,n)=>{running[id]+=n});}
    }
    ledgerCache={source:state,monthly,history,latest:items.reverse()};
    return ledgerCache;
@@ -232,9 +239,11 @@
  function budgetFor(key){
    const row=ledger().monthly.get(key);
    if(row)return budgetTotals(row);
-   // Anche nei mesi vuoti occorre portare avanti tutti i saldi precedenti.
-   const empty=openingBudget(key);
-   for(const t of state.transactions)budgetEntry(empty,t);
+   const acs=state.accounts.filter(a=>!a.closedOn||a.closedOn.slice(0,7)>=key);
+   const included=new Set(acs.filter(a=>a.includeInBudget).map(a=>a.id));
+   const empty={key,included,opening:acs.reduce((n,a)=>n+toCents(a.opening),0),excluded:acs.filter(a=>!included.has(a.id)).reduce((n,a)=>n+toCents(a.opening),0),income:0,transfers:0,spent:0};
+   const ids=new Set(acs.map(a=>a.id));
+   for(const t of state.transactions)if(t.date.slice(0,7)<key)post(t,(id,n)=>{if(ids.has(id)){empty.opening+=n;if(!included.has(id))empty.excluded+=n;}});
    return budgetTotals(empty);
  }
  function signedCents(cents){
@@ -267,6 +276,7 @@
    }
    return {rows,income,expense};
  }
+ const activeAccounts=()=>state.accounts.filter(a=>!a.closedOn);
  function nameFor(id){return state.accounts.find(a=>a.id===id)?.name||'Conto non trovato'}
  function txSorted(){return ledger().latest}
  function txLabel(t){return t.note|| (t.type==='transfer'?'Giroconto':t.category)}
@@ -348,9 +358,9 @@
  function renderHome(){
    const key=el('homeMonth').value||thisMonth();
    const values=balances();
-   const total=Object.values(values).reduce((sum,n)=>sum+n,0);
+   const total=activeAccounts().reduce((sum,a)=>sum+values[a.id],0);
    el('totalBalance').textContent=shownBalance(total/100);
-   el('accountCount').textContent=state.accounts.length+(state.accounts.length===1?' conto':' conti');
+   el('accountCount').textContent=activeAccounts().length+(activeAccounts().length===1?' conto':' conti');
    el('periodTitle').textContent=monthLabel(key);
    el('goToday').hidden=key===thisMonth();
    const annual=aggregateYear(key.slice(0,4));
@@ -362,7 +372,7 @@
    el('netStat').className='stat-value '+(net>=0?'positive':'negative');
    renderBudget(budgetFor(key));
    renderYear(annual,key);
-   el('homeAccounts').innerHTML=state.accounts.slice(0,6).map(a=>accountHtml(a,values)).join('');
+   el('homeAccounts').innerHTML=activeAccounts().slice(0,6).map(a=>accountHtml(a,values)).join('');
    const monthly=txSorted().filter(t=>t.date.startsWith(key+'-'));
    el('recentTitle').textContent='Movimenti di '+monthLabel(key);
    el('recentTransactions').innerHTML=monthly.length?monthly.slice(0,5).map(t=>txHtml(t,false)).join(''):
@@ -378,7 +388,7 @@
      '</strong></div><div class="track"><div class="bar" style="width:'+(100*n/scale)+'%"></div></div></div>'
    ).join(''):'<p class="empty-small">Non ci sono uscite nel mese selezionato.</p>';
  }
- function accountOptions(val){return state.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===val?'selected':''}>${esc(a.name)}</option>`).join('')}
+ function accountOptions(val,history=false){return (history?state.accounts:activeAccounts()).map(a=>`<option value="${esc(a.id)}" ${a.id===val?'selected':''}>${esc(a.name)}</option>`).join('')}
  function renderTransactions(){const fMonth=el('filterMonth').value,typ=el('filterType').value,account=el('filterAccount').value,query=el('filterText').value.trim().toLocaleLowerCase('it');
   const data=txSorted().filter(t=>(!fMonth||t.date.startsWith(fMonth))&&(typ==='all'||t.type===typ)&&(account==='all'||t.from===account||t.to===account)&&(!query||[txLabel(t),t.category,nameFor(t.from),nameFor(t.to)].some(x=>x.toLocaleLowerCase('it').includes(query))));
   el('transactionCount').textContent=`${data.length} ${data.length===1?'movimento':'movimenti'}`;
@@ -386,7 +396,7 @@
  }
  function renderAccounts(){
    const b=balances();
-   el('allAccounts').innerHTML=state.accounts.map(a=>`
+   el('allAccounts').innerHTML=activeAccounts().map(a=>`
      <div class="account-full">
        <div class="account-emoji">${typeEmoji[a.type]}</div>
        <div class="account-info">
@@ -399,7 +409,7 @@
          <button class="little" data-edit-account="${esc(a.id)}" aria-label="Modifica ${esc(a.name)}">Modifica</button>
        </div>
      </div>`).join('');
-   el('filterAccount').innerHTML='<option value="all">Tutti i conti</option>'+accountOptions(el('filterAccount').value);
+   el('filterAccount').innerHTML='<option value="all">Tutti i conti</option>'+accountOptions(el('filterAccount').value,true);
  }
  function renderSetup(){
    const empty=state.accounts.length===0;
@@ -410,14 +420,14 @@
    el('heroSummary').textContent=readError?'Archivio non disponibile':empty?'0 movimenti':'Tutti i conti inclusi';
    el('firstTransactionGuide').hidden=!first;
    el('transactionList').hidden=empty;
-   el('allAccounts').hidden=empty;
+   el('allAccounts').hidden=activeAccounts().length===0;
    el('accountIntro').hidden=empty;
    el('noAccountsIntro').hidden=!first;
    el('addAccount').hidden=readError;
    el('exportBtn').hidden=empty;
    el('fab').hidden=readError;
    el('fab').setAttribute('aria-label',empty?'Aggiungi il primo conto':'Aggiungi movimento');
-   const single=state.accounts.length<2;
+   const single=activeAccounts().length<2;
    el('transferTab').hidden=single;
    el('transferTab').disabled=single;
    el('transactionTabs').classList.toggle('single',single);
@@ -428,7 +438,7 @@
  function closeDialog(id){el(id).close()}
  let editingBasis=null;
  function setTxType(typ,opening=false){
-   if(typ==='transfer' && state.accounts.length<2)return;
+   if(typ==='transfer' && activeAccounts().length<2)return;
    const origin=el('transactionFrom'),destination=el('transactionTo');
    // The primary account follows the user's selection across the tabs.
    // Preserve both sides when editing a saved transfer.
@@ -436,7 +446,7 @@
      if(typ==='income' && chosenType==='expense')destination.value=origin.value;
      if(typ==='expense' && chosenType==='income')origin.value=destination.value;
      if(typ==='transfer' && chosenType==='income' && destination.value===origin.value){
-       origin.selectedIndex=(destination.selectedIndex+1)%state.accounts.length;
+       origin.selectedIndex=(destination.selectedIndex+1)%activeAccounts().length;
      }
    }
    chosenType=typ;
@@ -451,8 +461,8 @@
    el('toLabel').textContent=typ==='transfer'?'Verso quale conto?':'Su quale conto?';
    origin.required=typ!=='income';
    destination.required=typ!=='expense';
-   if(typ==='transfer' && state.accounts.length>1 && origin.value===destination.value){
-     destination.selectedIndex=(origin.selectedIndex+1)%state.accounts.length;
+   if(typ==='transfer' && activeAccounts().length>1 && origin.value===destination.value){
+     destination.selectedIndex=(origin.selectedIndex+1)%activeAccounts().length;
    }
    const category=el('transactionCategory');
    const previous=category.value;
@@ -464,7 +474,8 @@
    showPreview();
  }
  function openTransaction(id=null){
-   if(!state.accounts.length)return openAccount();
+   if(!activeAccounts().length)return openAccount();
+   if(id&&state.transactions.some(t=>t.id===id&&touchesClosed(t)))return notify('Movimento di un conto chiuso: storico conservato.');
    editingTxn=id;
    const t=state.transactions.find(x=>x.id===id);
    editingBasis=null;
@@ -510,9 +521,10 @@
      budgetEntry(without,state.transactions.find(x=>x.id===editingTxn),-1);
      editingBasis={key,data:state,before,without};
    }
-   const next={...editingBasis.without};
-   budgetEntry(next,t);
-   box.textContent=budgetMessage(editingBasis.before,budgetTotals(next),t);
+   const original=state,cache=ledgerCache;
+   let after;
+   try{state={...state,transactions:[...state.transactions.filter(x=>x.id!==editingTxn),{...t,id:editingTxn||'preview',created:state.transactions.find(x=>x.id===editingTxn)?.created??Date.now()}]};after=budgetFor(key);}finally{state=original;ledgerCache=cache;}
+   box.textContent=budgetMessage(editingBasis.before,after,t);
    box.hidden=false;
  }
  for(const event of ['input','change'])el('transactionForm').addEventListener(event,showPreview);
@@ -528,7 +540,7 @@
    if(!Number.isFinite(t.amount)||t.amount<=0||t.amount>1000000000)return fail('Scrivi un importo positivo con al massimo due decimali.');
    if(!validDate(t.date))return fail('Seleziona una data valida.');
    if(t.type==='transfer'&&t.from===t.to)return fail('Seleziona due conti diversi.');
-   if(!idsAccountValid(t,state.accounts))return fail('Seleziona un conto valido.');
+   if(!idsAccountValid(t,activeAccounts()))return fail('Seleziona un conto valido.');
    const category=t.type==='transfer'?'Giroconto':el('transactionCategory').value;
    if(!category)return fail('Scegli una categoria.');
    const previous=state.transactions.find(x=>x.id===editingTxn);
@@ -555,12 +567,15 @@
  }
  function updateAccountSave(){
    const d=accountDraft();
+   el('deleteAccount').disabled=accountSaving;
    el('saveAccount').disabled=accountSaving||!accountChanged()||!d.name||!el('accountOpening').value.trim()||!validMoney(d.opening);
  }
  for(const event of ['input','change'])el('accountForm').addEventListener(event,updateAccountSave);
  function openAccount(id=null){
    if(readError)return notify('Archivio non disponibile. Controlla il backup in Conti.');
+   if(id&&!activeAccounts().some(a=>a.id===id))return;
    editingAccount=id;
+   el('deleteAccount').hidden=!id;
    const a=state.accounts.find(x=>x.id===id);
    el('accountModalTitle').textContent=a?'Modifica conto':state.accounts.length?'Aggiungi conto':'Primo conto';
    el('accountName').value=a?.name||'';
@@ -587,6 +602,16 @@
    closeDialog('accountModal');
    notify((editingAccount?'Conto aggiornato':'Conto aggiunto')+
      (account.includeInBudget?' · Incluso nel budget':' · Escluso dal budget'));
+ });
+ el('deleteAccount').addEventListener('click',async()=>{
+   const account=activeAccounts().find(a=>a.id===editingAccount);
+   if(!account||accountSaving||readError)return;
+   if(!confirm('Eliminare '+account.name+' dai conti attivi? Il saldo sarà escluso dal totale e dal budget; i movimenti resteranno nello storico. Le modifiche non salvate saranno scartate.'))return;
+   accountSaving=true;updateAccountSave();
+   let saved=false;
+   try{saved=await commit({...state,accounts:state.accounts.map(a=>a.id===account.id?{...a,closedOn:localDate(),closedAt:Date.now()}:a),lastAccount:state.lastAccount===account.id?null:state.lastAccount});}finally{accountSaving=false;updateAccountSave()}
+   if(!saved)return formError('accountError',saveFailure);
+   closeDialog('accountModal');notify('Conto eliminato dai conti attivi. Storico conservato.');
  });
  async function exportData(protectedBackup=false){
   if(!state.accounts.length)return;
@@ -645,6 +670,7 @@
      if(!inForeground()) return;
      const target=state.transactions.find(t=>t.id===del.dataset.deleteTx);
      if(!target)return;
+     if(touchesClosed(target))return notify('Movimento di un conto chiuso: storico conservato.');
      const key=target.date.slice(0,7),before=budgetFor(key);
      const transactions=state.transactions.filter(t=>t.id!==target.id);
      if(!await commit({...state,transactions}))return notify(saveFailure);
