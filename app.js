@@ -110,7 +110,7 @@
     for(const a of accounts)if(a.includeInBudget===undefined)a.includeInBudget=a!==legacy;
   }
   ids=new Set();const transactions=v.transactions.map(t=>{if(!t||typeof t.id!=='string'||!t.id||t.id.length>100||ids.has(t.id)||!['income','expense','transfer'].includes(t.type)||!validDate(t.date)||!validMoney(t.amount)||Number(t.amount)<=0||!Number.isInteger(toCents(t.amount))||toCents(t.amount)<=0||!idsAccountValid(t,accounts))throw Error('Movimento non valido');ids.add(t.id);return {id:t.id.slice(0,100),type:t.type,amount:Math.round(Number(t.amount)*100)/100,date:t.date,from:t.type==='income'?null:t.from,to:t.type==='expense'?null:t.to,category:String(t.category||'Altro').slice(0,60),note:String(t.note||'').slice(0,120),created:Number(t.created)||0}});
-  return {version:1,accounts,transactions,budgets:Object.fromEntries(Object.entries(v.budgets||{}).filter(([k,n])=>/^\d{4}-\d{2}$/.test(k)&&Number.isFinite(n)&&n>=0)),lastAccount:accounts.some(a=>a.id===v.lastAccount)?v.lastAccount:null};
+  return {version:1,accounts,transactions,budgets:Object.fromEntries(Object.entries(v.budgets||{}).filter(([k,n])=>/^\d{4}-\d{2}$/.test(k)&&Number.isFinite(n)&&n>=0)),lastAccount:accounts.some(a=>a.id===v.lastAccount&&!a.closedOn)?v.lastAccount:null};
  }
  function touchesClosed(t){return state.accounts.some(a=>a.closedOn&&(a.id===t.from||a.id===t.to));}
  function idsAccountValid(t,acs){const exists=id=>acs.some(a=>a.id===id);return t.type==='income'?exists(t.to):t.type==='expense'?exists(t.from):exists(t.from)&&exists(t.to)&&t.from!==t.to}
@@ -299,10 +299,11 @@
  function monthLabel(key){return monthNames[Number(key.slice(5,7))-1]+' '+key.slice(0,4)}
  function renderBudget(info){
    const {key,opening,included,excluded,base,share,income,spent,amount,left}=info;
-   const omitted=state.accounts.filter(a=>!included.has(a.id)).map(a=>a.name);
+   const monthAccounts=state.accounts.filter(a=>!a.closedOn||a.closedOn.slice(0,7)>=key);
+   const omitted=monthAccounts.filter(a=>!a.includeInBudget).map(a=>a.name);
    const count=included.size;
    const summary=omitted.length===0?'Tutti i conti inclusi':
-     omitted.length===1?'Senza '+omitted[0]:count+(count===1?' conto su ':' conti su ')+state.accounts.length;
+     omitted.length===1?'Senza '+omitted[0]:count+(count===1?' conto su ':' conti su ')+monthAccounts.length;
 
    el('budgetWhen').textContent=monthLabel(key);
    el('budgetTotal').textContent=euroCents(opening);
@@ -322,7 +323,7 @@
    el('budgetFormula').textContent=count?'1 € ogni 12 € di entrate · '+summary:
      'Nessun conto incluso. Per attivare il budget, scegli un conto in Conti → Modifica.';
    const excludedNames=omitted.length>1?'Conti esclusi dal budget mensile · '+omitted.join(', ')+'. ':'';
-   el('budgetNote').textContent=excludedNames+(info.transfers?'Le entrate hanno aggiunto '+euroCents(info.incomeChange)+' al budget. ':'')+
+   el('budgetNote').textContent=(monthAccounts.some(a=>a.closedOn?.slice(0,7)===key)?'Chiusure conto incluse nella variazione del mese. ':'')+excludedNames+(info.transfers?'Le entrate hanno aggiunto '+euroCents(info.incomeChange)+' al budget. ':'')+
      'La base si divide per 12, arrotondando solo alla fine. Le spese dei conti inclusi riducono il residuo.';
    el('budgetSpentCaption').textContent=omitted.length?'Spese incluse':'Spese del mese';
    el('budgetSpent').textContent=euroCents(spent);
