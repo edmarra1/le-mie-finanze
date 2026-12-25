@@ -13,17 +13,18 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   return;
  }
  let busy = false;
+ let lastDenied=false;
  async function check(request = false) {
   if (busy) return;
   busy = true;
   button.disabled = true;
   try {
    let requested;
-   if(request) requested=await storage.persist();
+   if(request){requested=await storage.persist();lastDenied=requested===false;}
    const granted=await storage.persisted();
    status.textContent = granted
     ? 'Archiviazione persistente: attiva.'
-    : 'Archiviazione persistente: non attiva. '+(requested===false?'Richiesta non concessa dal browser. ':'')+'Il browser potrebbe rimuovere i dati per liberare spazio.';
+    : 'Archiviazione persistente: non attiva. '+(lastDenied?'Richiesta non concessa dal browser. ':'')+'Il salvataggio locale può funzionare comunque, ma il browser potrebbe rimuovere i dati. Conserva un backup esterno.';
    button.disabled = granted;
   } catch {
    status.textContent = 'Impossibile verificare o richiedere la persistenza. Conserva backup regolari.';
