@@ -18,14 +18,12 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   busy = true;
   button.disabled = true;
   try {
-   let granted = await storage.persisted();
-   if (!granted && request) {
-    await storage.persist();
-    granted = await storage.persisted();
-   }
+   let requested;
+   if(request) requested=await storage.persist();
+   const granted=await storage.persisted();
    status.textContent = granted
     ? 'Archiviazione persistente: attiva.'
-    : 'Archiviazione persistente: non attiva. Il browser potrebbe rimuovere i dati per liberare spazio.';
+    : 'Archiviazione persistente: non attiva. '+(requested===false?'Richiesta non concessa dal browser. ':'')+'Il browser potrebbe rimuovere i dati per liberare spazio.';
    button.disabled = granted;
   } catch {
    status.textContent = 'Impossibile verificare o richiedere la persistenza. Conserva backup regolari.';
@@ -37,7 +35,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
  document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void check();
  });
- void check(true);
+ void check();
 })();
 
 (() => {
