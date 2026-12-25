@@ -565,7 +565,9 @@
  el('fileImport').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>10000000){notify('File troppo grande');return}try{importData(await f.text())}catch(e){notify('Impossibile leggere il file')}finally{e.target.value=''}});
  function mayCloseAccount(){
    if(accountSaving)return false;
-   return !accountChanged()||confirm('Scartare le modifiche al conto?');
+   const d=accountDraft();
+   const dirty=editingAccount?accountChanged():!!d.name||d.type!=='bank'||d.opening!==0||!d.includeInBudget;
+   return !dirty||confirm('Scartare le modifiche al conto?');
  }
  el('accountModal').addEventListener('cancel',e=>{if(!mayCloseAccount())e.preventDefault()});
  document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
