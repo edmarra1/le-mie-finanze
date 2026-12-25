@@ -28,11 +28,11 @@
  function toggleBalances(){
    hideBalances=!hideBalances;
    try{localStorage.setItem(privacyKey,hideBalances?'1':'0')}catch{}
-   updatePrivacyIcon();renderHome();renderAccounts();
+   updatePrivacyIcon();if(state){renderHome();renderAccounts();}
  }
  el('privacyToggle').addEventListener('click',toggleBalances);
  document.addEventListener('click',e=>{if(e.target.closest('[data-toggle-balances]'))toggleBalances()});
- window.addEventListener('storage',e=>{if(e.key===privacyKey){hideBalances=e.newValue==='1';updatePrivacyIcon();renderHome();renderAccounts()}});
+ window.addEventListener('storage',e=>{if(e.key===privacyKey){hideBalances=e.newValue==='1';updatePrivacyIcon();if(state){renderHome();renderAccounts()}}});
 
  const localDate=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
  const thisMonth=()=>localDate().slice(0,7);
@@ -563,7 +563,15 @@
  window.receiveBackupJson=importData;
  function runImport(){if(window.AndroidBackup&&typeof AndroidBackup.importJson==='function'){AndroidBackup.importJson()}else el('fileImport').click()}
  el('fileImport').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>10000000){notify('File troppo grande');return}try{importData(await f.text())}catch(e){notify('Impossibile leggere il file')}finally{e.target.value=''}});
- document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>closeDialog(b.dataset.close)));
+ function mayCloseAccount(){
+   if(accountSaving)return false;
+   return !accountChanged()||confirm('Scartare le modifiche al conto?');
+ }
+ el('accountModal').addEventListener('cancel',e=>{if(!mayCloseAccount())e.preventDefault()});
+ document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
+   if(b.dataset.close==='accountModal'&&!mayCloseAccount())return;
+   closeDialog(b.dataset.close);
+ }));
  document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>nav(b.dataset.nav)));
  document.querySelectorAll('[data-type]').forEach(b=>b.addEventListener('click',()=>setTxType(b.dataset.type)));
  document.addEventListener('click',async e=>{
