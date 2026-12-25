@@ -14,6 +14,26 @@
  const formatter=new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'});
  const money=n=>formatter.format(Number(n)||0);
  const euroCents=cents=>money(cents/100);
+ const privacyKey='graphite-hide-balances';
+ let hideBalances=false;
+ try{hideBalances=localStorage.getItem(privacyKey)==='1'}catch{}
+ const shownBalance=n=>hideBalances?'•••••• €':money(n);
+ function updatePrivacyIcon(){
+   const b=el('privacyToggle');
+   b.setAttribute('aria-pressed',String(hideBalances));
+   b.setAttribute('aria-label',hideBalances?'Mostra saldi':'Nascondi saldi');
+   b.title=hideBalances?'Mostra saldi':'Nascondi saldi';
+   b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'+(hideBalances?'<path d="M3 3l18 18"/>':'')+'</svg>';
+ }
+ function toggleBalances(){
+   hideBalances=!hideBalances;
+   try{localStorage.setItem(privacyKey,hideBalances?'1':'0')}catch{}
+   updatePrivacyIcon();if(state){renderHome();renderAccounts();}
+ }
+ el('privacyToggle').addEventListener('click',toggleBalances);
+ document.addEventListener('click',e=>{if(e.target.closest('[data-toggle-balances]'))toggleBalances()});
+ window.addEventListener('storage',e=>{if(e.key===privacyKey){hideBalances=e.newValue==='1';updatePrivacyIcon();if(state){renderHome();renderAccounts()}}});
+
  const localDate=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
  const thisMonth=()=>localDate().slice(0,7);
  const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
@@ -207,7 +227,7 @@
  }
  function txHtml(t,editable){return `<article class="transaction"><div class="tx-icon">${txIcon(t)}</div><div class="tx-middle"><div class="tx-title">${esc(txLabel(t))}</div><div class="tx-sub">${esc(txSub(t))}</div></div><div class="tx-right"><div class="tx-amount ${t.type==='income'?'positive':t.type==='expense'?'negative':''}">${txAmount(t)}</div><div class="tx-date">${dateLabel(t.date)}</div>${editable?`<div class="tx-actions"><button class="little" data-edit-tx="${esc(t.id)}" aria-label="Modifica movimento">Modifica</button><button class="little" data-delete-tx="${esc(t.id)}" aria-label="Elimina movimento">Elimina</button></div>`:''}</div>${txBudget(t)}</article>`}
  function dateLabel(iso){const p=iso.split('-');return `${p[2]}/${p[1]}/${p[0]}`}
- function accountHtml(a,b){return `<div class="account"><div class="account-emoji">${typeEmoji[a.type]}</div><div class="account-title">${esc(a.name)}</div><div class="account-amount">${money(b[a.id]/100)}</div><div class="account-kind">${typeNames[a.type]}</div></div>`}
+ function accountHtml(a,b){return `<div class="account"><div class="account-emoji">${typeEmoji[a.type]}</div><div class="account-title">${esc(a.name)}</div><button type="button" class="account-amount balance-toggle" data-toggle-balances aria-label="Mostra o nascondi saldi">${shownBalance(b[a.id]/100)}</button><div class="account-kind">${typeNames[a.type]}</div></div>`}
  const monthNames=['gennaio','febbraio','marzo','aprile','maggio','giugno',
                    'luglio','agosto','settembre','ottobre','novembre','dicembre'];
  function monthLabel(key){return monthNames[Number(key.slice(5,7))-1]+' '+key.slice(0,4)}
@@ -273,7 +293,7 @@
    const key=el('homeMonth').value||thisMonth();
    const values=balances();
    const total=Object.values(values).reduce((sum,n)=>sum+n,0);
-   el('totalBalance').textContent=euroCents(total);
+   el('totalBalance').textContent=shownBalance(total/100);
    el('accountCount').textContent=state.accounts.length+(state.accounts.length===1?' conto':' conti');
    el('periodTitle').textContent=monthLabel(key);
    el('goToday').hidden=key===thisMonth();
@@ -315,11 +335,11 @@
        <div class="account-emoji">${typeEmoji[a.type]}</div>
        <div class="account-info">
          <strong>${esc(a.name)}</strong>
-         <p>${esc(typeNames[a.type])} · iniziale ${money(a.opening)}</p>
+         <p>${esc(typeNames[a.type])} · iniziale ${shownBalance(a.opening)}</p>
          <span class="budget-tag ${a.includeInBudget?'':'out'}">${a.includeInBudget?'Nel budget':'Fuori budget'}</span>
        </div>
        <div class="account-side">
-         <div class="value">${money(b[a.id]/100)}</div>
+         <button type="button" class="value balance-toggle" data-toggle-balances aria-label="Mostra o nascondi saldi">${shownBalance(b[a.id]/100)}</button>
          <button class="little" data-edit-account="${esc(a.id)}" aria-label="Modifica ${esc(a.name)}">Modifica</button>
        </div>
      </div>`).join('');
@@ -469,6 +489,19 @@
    editingBasis=null;
    notify(text+' · '+budgetMessage(before,budgetFor(key),t));
  });
+ let accountSaving=false;
+ function accountDraft(){
+   return {name:el('accountName').value.trim().slice(0,45),type:el('accountType').value,opening:Number(el('accountOpening').value),includeInBudget:el('accountInBudget').checked};
+ }
+ function accountChanged(){
+   const a=state.accounts.find(x=>x.id===editingAccount),d=accountDraft();
+   return !a||d.name!==a.name||d.type!==a.type||d.opening!==a.opening||d.includeInBudget!==a.includeInBudget;
+ }
+ function updateAccountSave(){
+   const d=accountDraft();
+   el('saveAccount').disabled=accountSaving||!accountChanged()||!d.name||!el('accountOpening').value.trim()||!validMoney(d.opening);
+ }
+ for(const event of ['input','change'])el('accountForm').addEventListener(event,updateAccountSave);
  function openAccount(id=null){
    if(readError)return notify('Archivio non disponibile. Controlla il backup in Conti.');
    editingAccount=id;
@@ -479,17 +512,22 @@
    el('accountOpening').value=a?String(a.opening):'0';
    el('accountInBudget').checked=a?.includeInBudget ?? true;
    el('accountError').hidden=true;
+   updateAccountSave();
    openDialog('accountModal');
  }
  el('accountForm').addEventListener('submit',async e=>{
    e.preventDefault();
+   if(accountSaving||!accountChanged())return;
    const opening=Number(el('accountOpening').value);
    const name=el('accountName').value.trim();
    if(!name||!validMoney(opening)||!el('accountOpening').value.trim())return formError('accountError','Controlla nome e saldo iniziale.');
    const account={id:editingAccount||uid(),name:name.slice(0,45),type:el('accountType').value,
      opening:toCents(opening)/100,includeInBudget:el('accountInBudget').checked};
    const accounts=editingAccount?state.accounts.map(a=>a.id===editingAccount?account:a):[...state.accounts,account];
-   if(!await commit({...state,accounts}))return formError('accountError',saveFailure);
+   accountSaving=true;updateAccountSave();
+   let saved=false;
+   try{saved=await commit({...state,accounts})}finally{accountSaving=false;updateAccountSave()}
+   if(!saved)return formError('accountError',saveFailure);
    closeDialog('accountModal');
    notify((editingAccount?'Conto aggiornato':'Conto aggiunto')+
      (account.includeInBudget?' · Incluso nel budget':' · Escluso dal budget'));
@@ -525,7 +563,17 @@
  window.receiveBackupJson=importData;
  function runImport(){if(window.AndroidBackup&&typeof AndroidBackup.importJson==='function'){AndroidBackup.importJson()}else el('fileImport').click()}
  el('fileImport').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>10000000){notify('File troppo grande');return}try{importData(await f.text())}catch(e){notify('Impossibile leggere il file')}finally{e.target.value=''}});
- document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>closeDialog(b.dataset.close)));
+ function mayCloseAccount(){
+   if(accountSaving)return false;
+   const d=accountDraft();
+   const dirty=editingAccount?accountChanged():!!d.name||d.type!=='bank'||d.opening!==0||!d.includeInBudget;
+   return !dirty||confirm('Scartare le modifiche al conto?');
+ }
+ el('accountModal').addEventListener('cancel',e=>{if(!mayCloseAccount())e.preventDefault()});
+ document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
+   if(b.dataset.close==='accountModal'&&!mayCloseAccount())return;
+   closeDialog(b.dataset.close);
+ }));
  document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>nav(b.dataset.nav)));
  document.querySelectorAll('[data-type]').forEach(b=>b.addEventListener('click',()=>setTxType(b.dataset.type)));
  document.addEventListener('click',async e=>{
@@ -627,6 +675,7 @@
    el(id).addEventListener('change',renderTransactions);
  }
  el('storageWarning').hidden=!readError;
+ updatePrivacyIcon();
  render();
  syncCalendar();
 })();
