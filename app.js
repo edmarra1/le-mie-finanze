@@ -1,12 +1,14 @@
 'use strict';
+// Graphite 1.2.0
 (async () => {
  const storageKey='le_mie_finanze_v1';
  // Elimina solo la vecchia preferenza di accesso, senza leggerla né riscrivere l'archivio.
  // Un'eventuale memoria in sola lettura non deve impedire di visualizzare i dati.
  try{localStorage.removeItem('finanze_pin_v2')}catch{}
  const expenseCategories=['Spesa alimentare','Casa','Bollette','Ristoranti','Trasporti','Salute','Shopping','Tempo libero','Abbonamenti','Viaggi','Altro'];
- const incomeCategories=['Stipendio','Lavori extra','Rimborsi','Regali','Interessi','Vendite','Altro'];
+ const incomeCategories=['Stipendio','Lavori extra','Regali','Interessi','Vendite','Altro'];
  const categoryEmoji={'Spesa alimentare':'🛒','Casa':'🏠','Bollette':'💡','Ristoranti':'🍽️','Trasporti':'🚗','Salute':'💊','Shopping':'🛍️','Tempo libero':'🎮','Abbonamenti':'📱','Viaggi':'✈️','Altro':'🔹','Stipendio':'💼','Lavori extra':'✨','Rimborsi':'↩️','Regali':'🎁','Interessi':'📈','Vendite':'🏷️'};
+ const {legacy,kind}=GraphiteBudget;
  const typeNames={bank:'Conto bancario',card:'Carta',cash:'Contanti',savings:'Risparmi',other:'Altro'};
  const typeEmoji={bank:'🏦',card:'💳',cash:'💶',savings:'🐷',other:'📁'};
  const el=id=>document.getElementById(id);
@@ -55,6 +57,7 @@
  function writeMirror(encoded){try{localStorage.setItem(storageKey,encoded);return localStorage.getItem(storageKey)===encoded}catch{return false}}
  async function persistArchive(encoded,previous){
    const record={encoded,savedAt:Date.now(),history:previous?[{encoded:previous.encoded,savedAt:previous.savedAt},...previous.history].slice(0,5):[]};
+   if(JSON.parse(encoded).ciphertext.length>10000000)throw Error('Archivio troppo grande');
    await Vault.archive(record);
    const check=await Vault.archive();
    if(JSON.stringify(check)!==JSON.stringify(record))throw Error('Verifica IndexedDB fallita');
@@ -109,11 +112,27 @@
       accounts.find(a=>a.name.trim().toLowerCase().replace(/\s+/g,' ')==='trade republic');
     for(const a of accounts)if(a.includeInBudget===undefined)a.includeInBudget=a!==legacy;
   }
-  ids=new Set();const transactions=v.transactions.map(t=>{if(!t||typeof t.id!=='string'||!t.id||t.id.length>100||ids.has(t.id)||!['income','expense','transfer'].includes(t.type)||!validDate(t.date)||!validMoney(t.amount)||Number(t.amount)<=0||!Number.isInteger(toCents(t.amount))||toCents(t.amount)<=0||!idsAccountValid(t,accounts))throw Error('Movimento non valido');ids.add(t.id);return {id:t.id.slice(0,100),type:t.type,amount:Math.round(Number(t.amount)*100)/100,date:t.date,from:t.type==='income'?null:t.from,to:t.type==='expense'?null:t.to,category:String(t.category||'Altro').slice(0,60),note:String(t.note||'').slice(0,120),created:Number(t.created)||0}});
+  ids=new Set();
+  const transactions=v.transactions.map(t=>{
+    if(!t||typeof t.id!=='string'||!t.id||t.id.length>100||ids.has(t.id)||
+       !['income','expense','transfer','refund'].includes(t.type)||!validDate(t.date)||
+       !validMoney(t.amount)||toCents(t.amount)<=0||!idsAccountValid(t,accounts))throw Error('Movimento non valido');
+    ids.add(t.id);
+    const item={id:t.id,type:t.type,amount:toCents(t.amount)/100,date:t.date,
+      from:t.type==='income'||t.type==='refund'?null:t.from,to:t.type==='expense'?null:t.to,
+      category:String(t.category||'Altro').slice(0,60),note:String(t.note||'').slice(0,120),created:Number(t.created)||0};
+    if(t.type==='refund'){
+      if(!Array.isArray(t.allocations)||t.allocations.length>v.transactions.length)throw Error('Rimborso non valido');
+      item.category='Rimborsi';
+      item.allocations=t.allocations.map(p=>({expenseId:p?.expenseId,amount:p?.amount}));
+    }else if(t.allocations!=null)throw Error('Associazione su un movimento non valido.');
+    return item;
+  });
+  GraphiteBudget.links(transactions);
   return {version:1,accounts,transactions,budgets:Object.fromEntries(Object.entries(v.budgets||{}).filter(([k,n])=>/^\d{4}-\d{2}$/.test(k)&&Number.isFinite(n)&&n>=0)),lastAccount:accounts.some(a=>a.id===v.lastAccount&&!a.closedOn)?v.lastAccount:null};
  }
  function touchesClosed(t){return state.accounts.some(a=>a.closedOn&&(a.id===t.from||a.id===t.to));}
- function idsAccountValid(t,acs){const exists=id=>acs.some(a=>a.id===id);return t.type==='income'?exists(t.to):t.type==='expense'?exists(t.from):exists(t.from)&&exists(t.to)&&t.from!==t.to}
+ function idsAccountValid(t,acs){const exists=id=>acs.some(a=>a.id===id);return (t.type==='income'||t.type==='refund')?exists(t.to):t.type==='expense'?exists(t.from):exists(t.from)&&exists(t.to)&&t.from!==t.to}
  // Don't report a successful edit (or overwrite live data) if storage refuses the write.
  async function commit(next, restore=false){
    saveFailure=genericFailure;
@@ -156,133 +175,54 @@
  const conflictFailure='Archivio modificato in un’altra scheda. Ricarica la pagina prima di salvare nuovamente.';
  let saveFailure=genericFailure;
  function notify(s){const t=el('toast');t.textContent=s;t.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible'),3400)}
- function post(t,apply){
-   const n=toCents(t.amount);
-   if(t.type==='expense' || t.type==='transfer') apply(t.from,-n);
-   if(t.type==='income' || t.type==='transfer') apply(t.to,n);
- }
- function balances(data=state){
-   const result=Object.create(null);
-   for(const a of data.accounts) result[a.id]=toCents(a.opening);
-   for(const t of data.transactions) post(t,(id,n)=>{result[id]+=n});
-   return result;
- }
- function monthlyShare(base){
-   // Integer cents through the whole calculation, rounded only at display precision.
-   return Math.sign(base)*Math.round(Math.abs(base)/12) || 0;
- }
- // Il primo del mese precede ogni movimento datato quel giorno.
- // La base viene ricostruita dallo storico senza duplicare i movimenti.
- function openingBudget(key){
-   const included=new Set(state.accounts.filter(a=>a.includeInBudget).map(a=>a.id));
-   const row={key,included,opening:0,excluded:0,income:0,transfers:0,spent:0};
-   for(const a of state.accounts){
-     const n=toCents(a.opening);
-     row.opening+=n;
-     if(!included.has(a.id))row.excluded+=n;
-   }
-   return row;
- }
- function carryOver(row,t,sign=1){
-   post(t,(id,n)=>{
-     row.opening+=sign*n;
-     if(!row.included.has(id))row.excluded+=sign*n;
-   });
- }
- function budgetEntry(row,t,sign=1){
-   if(!t)return;
-   const month=t.date.slice(0,7);
-   if(month<row.key){
-     carryOver(row,t,sign);
-   }else if(month===row.key){
-     const amount=sign*toCents(t.amount);
-     const into=row.included.has(t.to),outOf=row.included.has(t.from);
-     if(t.type==='income' && into)row.income+=amount;
-     if(t.type==='expense' && outOf)row.spent+=amount;
-     // Il giroconto sposta la base solo se attraversa il confine fra i due gruppi.
-     if(t.type==='transfer' && into!==outOf)row.transfers+=into?amount:-amount;
-   }
- }
- function budgetTotals(row){
-   const initial=row.opening-row.excluded;
-   const share=monthlyShare(initial);
-   const base=initial+row.transfers+row.income;
-   const amount=monthlyShare(base);
-   const incomeChange=amount-monthlyShare(base-row.income);
-   return {...row,base,share,amount,incomeChange,left:amount-row.spent};
- }
- // L'ordine contabile è data, ora di registrazione e infine ordine di inserimento.
- // Il filtro visibile non deve modificare il residuo registrato dopo ogni voce.
  let ledgerCache;
  function ledger(){
-   if(ledgerCache?.source===state)return ledgerCache;
-   const items=[...state.transactions].sort((a,b)=>a.date.localeCompare(b.date)||Number(a.created||0)-Number(b.created||0));
-   const events=[...items.map(t=>({date:t.date,at:t.created||0,t})),...state.accounts.filter(a=>a.closedOn).map(a=>({date:a.closedOn,at:a.closedAt,a}))].sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at||Number(!!a.a)-Number(!!b.a));
-   const running=Object.fromEntries(state.accounts.map(a=>[a.id,toCents(a.opening)]));
-   const closed=new Set(),monthly=new Map(),history=new Map();
-   function rowFor(key){
-     const included=new Set(state.accounts.filter(a=>a.includeInBudget&&!closed.has(a.id)).map(a=>a.id));
-     const opening=state.accounts.filter(a=>!closed.has(a.id)).reduce((n,a)=>n+running[a.id],0);
-     const excluded=state.accounts.filter(a=>!closed.has(a.id)&&!included.has(a.id)).reduce((n,a)=>n+running[a.id],0);
-     return {key,included,opening,excluded,income:0,transfers:0,spent:0};
-   }
-   for(const e of events){
-     const key=e.date.slice(0,7);
-     if(!monthly.has(key))monthly.set(key,rowFor(key));
-     const row=monthly.get(key);
-     if(e.a){if(row.included.has(e.a.id))row.transfers-=running[e.a.id];row.included.delete(e.a.id);closed.add(e.a.id);}
-     else{budgetEntry(row,e.t);const {amount,left}=budgetTotals(row);history.set(e.t.id,{amount,left,outside:outsideBudget(e.t,row.included)});post(e.t,(id,n)=>{running[id]+=n});}
-   }
-   ledgerCache={source:state,monthly,history,latest:items.reverse()};
+   const today=localDate();
+   if(ledgerCache?.source!==state||ledgerCache.today!==today)
+     ledgerCache={source:state,today,...GraphiteBudget.build(state,today)};
    return ledgerCache;
  }
- function budgetFor(key){
-   const row=ledger().monthly.get(key);
-   if(row)return budgetTotals(row);
-   const acs=state.accounts.filter(a=>!a.closedOn||a.closedOn.slice(0,7)>=key);
-   const included=new Set(acs.filter(a=>a.includeInBudget).map(a=>a.id));
-   const empty={key,included,opening:acs.reduce((n,a)=>n+toCents(a.opening),0),excluded:acs.filter(a=>!included.has(a.id)).reduce((n,a)=>n+toCents(a.opening),0),income:0,transfers:0,spent:0};
-   const ids=new Set(acs.map(a=>a.id));
-   for(const t of state.transactions)if(t.date.slice(0,7)<key)post(t,(id,n)=>{if(ids.has(id)){empty.opening+=n;if(!included.has(id))empty.excluded+=n;}});
-   return budgetTotals(empty);
- }
+ const balances=()=>ledger().balances;
+ const budgetFor=key=>ledger().budgetFor(key);
+ const aggregateYear=year=>ledger().year(year);
  function signedCents(cents){
    return (cents>0?'+':cents<0?'−':'')+euroCents(Math.abs(cents));
- }
- function outsideBudget(t,included){
-   if(t.type==='income')return !included.has(t.to);
-   if(t.type==='expense')return !included.has(t.from);
-   return !included.has(t.from) && !included.has(t.to);
  }
  function budgetMessage(before,after,t=null){
    const delta=after.amount-before.amount;
    const title='Budget di '+monthLabel(after.key)+' · '+euroCents(after.amount);
    const balance=after.left<0?'Oltre il budget di ':'Residuo ';
-   const excluded=t && outsideBudget(t,after.included)?' · Movimento escluso dal budget':'';
+   const excluded=t && t.type!=='refund' && GraphiteBudget.outside(t,after.included)?' · Movimento escluso dal budget':'';
    return title+(delta?' ('+signedCents(delta)+')':'')+' · '+balance+euroCents(Math.abs(after.left))+excluded;
- }
- function aggregateYear(year){
-   const rows=Array.from({length:12},(_,i)=>({
-     month:year+'-'+String(i+1).padStart(2,'0'),income:0,expense:0
-   }));
-   let income=0,expense=0;
-   for(const t of state.transactions){
-     if(t.date.slice(0,4)!==year || t.type==='transfer') continue;
-     const row=rows[Number(t.date.slice(5,7))-1];
-     if(!row) continue;
-     const amount=toCents(t.amount);
-     if(t.type==='income'){ row.income+=amount;income+=amount; }
-     if(t.type==='expense'){ row.expense+=amount;expense+=amount; }
-   }
-   return {rows,income,expense};
  }
  const activeAccounts=()=>state.accounts.filter(a=>!a.closedOn);
  function nameFor(id){return state.accounts.find(a=>a.id===id)?.name||'Conto non trovato'}
  function txSorted(){return ledger().latest}
  function txLabel(t){return t.note|| (t.type==='transfer'?'Giroconto':t.category)}
- function txSub(t){return t.type==='transfer'?`${nameFor(t.from)} → ${nameFor(t.to)}`: t.type==='income'?`${t.category} · ${nameFor(t.to)}`:`${t.category} · ${nameFor(t.from)}`}
- function txAmount(t){return t.type==='transfer'?'⇄ '+money(t.amount):t.type==='income'?'+ '+money(t.amount):'− '+money(t.amount)}
- function txIcon(t){return t.type==='transfer'?'🔄':t.type==='income'?'↗️':categoryEmoji[t.category]||'🧾'}
+ function txSub(t){
+   if(kind(t)==='refund')return 'Rimborso · '+nameFor(t.to);
+   if(t.type==='transfer')return nameFor(t.from)+' → '+nameFor(t.to);
+   return t.category+' · '+nameFor(t.to||t.from);
+ }
+ function txAmount(t){return (t.type==='transfer'?'⇄ ':t.type==='expense'?'− ':'+ ')+money(t.amount)}
+ function txIcon(t){return kind(t)==='refund'?'↩️':t.type==='transfer'?'🔄':t.type==='income'?'↗️':categoryEmoji[t.category]||'🧾'}
+ function refundInfo(t,editable){
+   if(legacy(t))return '<div class="tx-detail">Senza collegamento · '+(touchesClosed(t)?'conto chiuso':'mese di incasso')+'</div>';
+   const {byId,paid}=ledger();
+   if(t.type==='refund'){
+     return '<div class="tx-detail">'+t.allocations.map(part=>{
+       const expense=byId.get(part.expenseId);
+       return '↳ '+esc(txLabel(expense))+' · '+dateLabel(expense.date)+' · '+money(part.amount);
+     }).join('<br>')+'</div>';
+   }
+   if(t.type!=='expense')return '';
+   const refunded=paid.get(t.id)||0,remaining=toCents(t.amount)-refunded;
+   const note=refunded?'<details class="linked-refunds"><summary>Rimborsati '+euroCents(refunded)+' · Netto '+euroCents(remaining)+'</summary>'+
+     ledger().receipts.get(t.id).map(({refund,amount})=>'<div>'+dateLabel(refund.date)+' · '+esc(nameFor(refund.to))+' · '+money(amount)+'</div>').join('')+'</details>':'';
+   const button=editable&&remaining>0&&t.date<=localDate()&&activeAccounts().length?
+     '<button type="button" class="little" data-refund="'+esc(t.id)+'">＋ Rimborso</button>':'';
+   return note||button?'<div class="tx-detail">'+note+button+'</div>':'';
+ }
  function txBudget(t){
    const {amount,left,outside}=ledger().history.get(t.id);
    const prefix=outside?'<span>Fuori budget</span>':
@@ -291,49 +231,56 @@
    return '<div class="tx-budget" role="group" aria-label="Situazione mensile dopo il movimento">'+prefix+
       '<span class="'+(left<0?'negative':'')+'">'+text+euroCents(Math.abs(left))+'</span></div>';
  }
- function txHtml(t,editable){return `<article class="transaction"><div class="tx-icon">${txIcon(t)}</div><div class="tx-middle"><div class="tx-title">${esc(txLabel(t))}</div><div class="tx-sub">${esc(txSub(t))}</div></div><div class="tx-right"><div class="tx-amount ${t.type==='income'?'positive':t.type==='expense'?'negative':''}">${txAmount(t)}</div><div class="tx-date">${dateLabel(t.date)}</div>${editable?`<div class="tx-actions"><button class="little" data-edit-tx="${esc(t.id)}" aria-label="Modifica movimento">Modifica</button><button class="little" data-delete-tx="${esc(t.id)}" aria-label="Elimina movimento">Elimina</button></div>`:''}</div>${txBudget(t)}</article>`}
+ function txHtml(t,editable){return `<article class="transaction"><div class="tx-icon">${txIcon(t)}</div><div class="tx-middle"><div class="tx-title">${esc(txLabel(t))}</div><div class="tx-sub">${esc(txSub(t))}</div></div><div class="tx-right"><div class="tx-amount ${(t.type==='income'||t.type==='refund')?'positive':t.type==='expense'?'negative':''}">${txAmount(t)}</div><div class="tx-date">${dateLabel(t.date)}</div>${editable?`<div class="tx-actions"><button class="little" data-edit-tx="${esc(t.id)}" aria-label="Modifica movimento">${legacy(t)?'Associa':'Modifica'}</button><button class="little" data-delete-tx="${esc(t.id)}" aria-label="Elimina movimento">Elimina</button></div>`:''}</div>${refundInfo(t,editable)}${txBudget(t)}</article>`}
  function dateLabel(iso){const p=iso.split('-');return `${p[2]}/${p[1]}/${p[0]}`}
  function accountHtml(a,b){return `<div class="account"><div class="account-emoji">${typeEmoji[a.type]}</div><div class="account-title">${esc(a.name)}</div><button type="button" class="account-amount balance-toggle" data-toggle-balances aria-label="Mostra o nascondi saldi">${shownBalance(b[a.id]/100)}</button><div class="account-kind">${typeNames[a.type]}</div></div>`}
  const monthNames=['gennaio','febbraio','marzo','aprile','maggio','giugno',
                    'luglio','agosto','settembre','ottobre','novembre','dicembre'];
  function monthLabel(key){return monthNames[Number(key.slice(5,7))-1]+' '+key.slice(0,4)}
  function renderBudget(info){
-   const {key,opening,included,excluded,base,share,income,spent,amount,left}=info;
-   const monthAccounts=state.accounts.filter(a=>!a.closedOn||a.closedOn.slice(0,7)>=key);
-   const omitted=monthAccounts.filter(a=>!a.includeInBudget).map(a=>a.name);
-   const count=included.size;
-   const summary=omitted.length===0?'Tutti i conti inclusi':
-     omitted.length===1?'Senza '+omitted[0]:count+(count===1?' conto su ':' conti su ')+monthAccounts.length;
-
+   const {key,opening,included,excluded,base,income,spent,amount,left}=info;
+   const acs=state.accounts.filter(a=>!a.closedOn||a.closedOn.slice(0,7)>=key);
+   const omitted=acs.filter(a=>!a.includeInBudget);
    el('budgetWhen').textContent=monthLabel(key);
-   el('budgetTotal').textContent=euroCents(opening);
+   el('budgetTotal').textContent=shownBalance(opening/100);
    el('budgetExcludedRow').hidden=!omitted.length;
-   el('budgetExcludedName').textContent='− '+(omitted.length===1?omitted[0]:'Conti esclusi')+' a inizio mese';
-   el('budgetExcluded').textContent=euroCents(excluded);
-   el('budgetBase').textContent=euroCents(base);
-   el('budgetShare').textContent=euroCents(share);
+   el('budgetExcludedName').textContent='− '+(omitted.length===1?omitted[0].name:'Conti esclusi')+' a inizio mese';
+   el('budgetExcluded').textContent=shownBalance(excluded/100);
+   el('budgetBase').textContent=shownBalance(base/100);
    el('budgetIncomeTotal').textContent=euroCents(income);
-   el('budgetTransfersRow').hidden=info.transfers===0;
-   el('budgetTransfers').textContent=signedCents(info.transfers);
-   el('budgetIncomeCaption').textContent=info.transfers?'Variazione del mese':'Dalle entrate';
-   el('budgetIncome').textContent=euroCents(Math.abs(amount-share));
-   el('budgetIncome').className=amount<share?'negative':'positive';
-   el('budgetOperator').textContent=amount<share?'−':'+';
+   for(const [id,n] of [['budgetTransfers',info.transfers],['budgetClosures',info.closures]]){
+     el(id+'Row').hidden=!n;
+     el(id).textContent=signedCents(n);
+   }
    el('budgetValue').textContent=euroCents(amount);
-   el('budgetFormula').textContent=count?'1 € ogni 12 € di entrate · '+summary:
-     'Nessun conto incluso. Per attivare il budget, scegli un conto in Conti → Modifica.';
-   const excludedNames=omitted.length>1?'Conti esclusi dal budget mensile · '+omitted.join(', ')+'. ':'';
-   el('budgetNote').textContent=(monthAccounts.some(a=>a.closedOn?.slice(0,7)===key)?'Chiusure conto incluse nella variazione del mese. ':'')+excludedNames+(info.transfers?'Le entrate hanno aggiunto '+euroCents(info.incomeChange)+' al budget. ':'')+
-     'La base si divide per 12, arrotondando solo alla fine. Le spese dei conti inclusi riducono il residuo.';
-   el('budgetSpentCaption').textContent=omitted.length?'Spese incluse':'Spese del mese';
+   el('budgetFormula').textContent=included.size?
+     'Base divisa per 12 · '+(omitted.length===1?'Senza '+omitted[0].name:omitted.length?included.size+' conti su '+acs.length:'Tutti i conti inclusi'):
+     'Nessun conto attivo incluso. Scegli i conti in Conti → Modifica.';
+   el('budgetGross').textContent=euroCents(info.gross);
+   el('budgetRefund').textContent=euroCents(info.linked+info.applied);
+   el('budgetGap').hidden=!(left<0&&info.ordinary+info.received>info.outflow);
+   el('budgetLater').hidden=!info.later;
+   el('budgetLater').textContent='Inclusi '+euroCents(info.later)+' ricevuti nei mesi successivi.';
    el('budgetSpent').textContent=euroCents(spent);
-   el('balanceCaption').textContent=left<0?'Oltre il budget':'Residuo';
-   el('budgetLeft').textContent=euroCents(Math.abs(left));
+   el('budgetLeft').textContent=euroCents(left);
    el('budgetLeft').className=left<0?'negative':'';
+   el('statusBudget').textContent=left<0?'Oltre il budget di '+euroCents(-left):
+     amount>0?Math.round(spent/amount*100)+'% utilizzato':'';
+   el('unassigned').hidden=!info.unassignedCount;
+   el('unassignedText').textContent=(info.unassignedCount===1?'1 rimborso senza spesa associata':info.unassignedCount+' rimborsi senza spesa associata')+
+     ' · '+euroCents(info.applied)+' già detratti nel mese di incasso.'+
+     (info.unlinked>info.applied?' Restano '+euroCents(info.unlinked-info.applied)+' da attribuire.':'');
    const bar=el('budgetBar');
-   const used=amount>0?Math.min(100,100*spent/amount):left<0?100:0;
-   bar.style.width=used+'%';
+   bar.style.width=(amount>0?Math.min(100,100*spent/amount):left<0?100:0)+'%';
    bar.style.background=left<0?'var(--red)':'var(--blue)';
+   const a=ledger().autonomy(key);
+   el('autonomyValue').textContent=hideBalances?'•••':a?.months==null?'—':
+     a.months.toLocaleString('it-IT',{minimumFractionDigits:1,maximumFractionDigits:1})+
+     (Math.round(a.months*10)===10?' mese':' mesi');
+   el('autonomyNote').textContent=a?.months==null?'Stima disponibile con spese nette positive sui conti inclusi.':
+     (a.provisional?'Stima provvisoria sul mese in corso':a.count===1?'Media di 1 mese concluso':'Media di '+a.count+' mesi conclusi')+
+     ' · '+euroCents(a.average)+' al mese';
+   el('autonomyCash').textContent=a?shownBalance(a.cash/100):'—';
  }
  function renderYear(annual,key){
    const year=key.slice(0,4);
@@ -345,15 +292,16 @@
    select.value=year;
    el('currentYear').hidden=key===thisMonth();
    el('yearIncome').textContent=euroCents(annual.income);
+   el('yearRefund').textContent=euroCents(annual.refund);
    el('yearExpense').textContent=euroCents(annual.expense);
-   el('yearLabel').textContent='Bilancio '+year+' · '+signedCents(annual.income-annual.expense)+'\nTocca un mese per aprire i movimenti.';
-   const max=Math.max(1,...annual.rows.map(r=>Math.max(r.income,r.expense)));
+   el('yearLabel').textContent='Bilancio '+year+' · '+signedCents(annual.income+annual.refund-annual.expense)+'\nTocca un mese per aprire i movimenti.';
+   const max=Math.max(1,...annual.rows.map(r=>Math.max(r.income,r.refund,r.expense)));
    const pair=(n,color)=>'<span class="pair">'+euroCents(n)+'<span class="yeartrack">'+
      '<i style="width:'+(100*n/max)+'%;background:var(--'+color+')"></i></span></span>';
    el('annualChart').innerHTML=annual.rows.map((r,i)=>{
-     const label=monthLabel(r.month)+', entrate '+euroCents(r.income)+', uscite '+euroCents(r.expense)+'. Apri movimenti';
+     const label=monthLabel(r.month)+', entrate '+euroCents(r.income)+', rimborsi '+euroCents(r.refund)+', uscite '+euroCents(r.expense)+'. Apri movimenti';
      return '<button class="monthrow'+(r.month===key?' active':'')+'" data-month="'+r.month+'" aria-label="'+esc(label)+'">'+
-       '<strong>'+monthNames[i].slice(0,3)+'</strong>'+pair(r.income,'green')+pair(r.expense,'red')+'</button>';
+       '<strong>'+monthNames[i].slice(0,3)+'</strong>'+pair(r.income,'green')+pair(r.refund,'blue')+pair(r.expense,'red')+'</button>';
    }).join('');
  }
  function renderHome(){
@@ -366,10 +314,11 @@
    el('goToday').hidden=key===thisMonth();
    const annual=aggregateYear(key.slice(0,4));
    const row=annual.rows[Number(key.slice(5,7))-1];
-   const net=row.income-row.expense;
+   const net=row.income+row.refund-row.expense;
+   el('refundStat').textContent=euroCents(row.refund);
    el('incomeStat').textContent=euroCents(row.income);
    el('expenseStat').textContent=euroCents(row.expense);
-   el('netStat').textContent=euroCents(net);
+   el('netStat').textContent=signedCents(net);
    el('netStat').className='stat-value '+(net>=0?'positive':'negative');
    renderBudget(budgetFor(key));
    renderYear(annual,key);
@@ -390,10 +339,13 @@
    ).join(''):'<p class="empty-small">Non ci sono uscite nel mese selezionato.</p>';
  }
  function accountOptions(val,history=false){return (history?state.accounts:activeAccounts()).map(a=>`<option value="${esc(a.id)}" ${a.id===val?'selected':''}>${esc(a.name)}</option>`).join('')}
- function renderTransactions(){const fMonth=el('filterMonth').value,typ=el('filterType').value,account=el('filterAccount').value,query=el('filterText').value.trim().toLocaleLowerCase('it');
-  const data=txSorted().filter(t=>(!fMonth||t.date.startsWith(fMonth))&&(typ==='all'||t.type===typ)&&(account==='all'||t.from===account||t.to===account)&&(!query||[txLabel(t),t.category,nameFor(t.from),nameFor(t.to)].some(x=>x.toLocaleLowerCase('it').includes(query))));
+ let pageLimit=100;
+ el('showMore').addEventListener('click',()=>{pageLimit+=100;renderTransactions(true)});
+ function renderTransactions(more=false){if(more!==true)pageLimit=100;const fMonth=el('filterMonth').value,typ=el('filterType').value,account=el('filterAccount').value,query=el('filterText').value.trim().toLocaleLowerCase('it');
+  const data=txSorted().filter(t=>(!fMonth||t.date.startsWith(fMonth))&&(typ==='all'||kind(t)===typ||(typ==='pending'&&legacy(t)))&&(account==='all'||t.from===account||t.to===account)&&(!query||[txLabel(t),t.category,nameFor(t.from),nameFor(t.to)].some(x=>x.toLocaleLowerCase('it').includes(query))));
   el('transactionCount').textContent=`${data.length} ${data.length===1?'movimento':'movimenti'}`;
-  el('allTransactions').innerHTML=data.length?data.map(t=>txHtml(t,true)).join(''):'<div class="empty"><div class="empty-symbol">🔎</div><strong>Nessun movimento trovato</strong><p>Cambia i filtri oppure aggiungi un movimento.</p></div>';
+  el('showMore').hidden=data.length<=pageLimit;
+  el('allTransactions').innerHTML=data.length?data.slice(0,pageLimit).map(t=>txHtml(t,true)).join(''):'<div class="empty"><div class="empty-symbol">🔎</div><strong>Nessun movimento trovato</strong><p>Cambia i filtri oppure aggiungi un movimento.</p></div>';
  }
  function renderAccounts(){
    const b=balances();
@@ -418,7 +370,7 @@
    el('homeMonth').hidden=empty;
    el('firstUse').hidden=!first;
    el('homeSections').hidden=empty;
-   el('heroSummary').textContent=readError?'Archivio non disponibile':empty?'0 movimenti':'Tutti i conti inclusi';
+   el('heroSummary').textContent=readError?'Archivio non disponibile':empty?'0 movimenti':'Tutti i conti attivi';
    el('firstTransactionGuide').hidden=!first;
    el('transactionList').hidden=empty;
    el('allAccounts').hidden=activeAccounts().length===0;
@@ -437,96 +389,188 @@
  function nav(which){currentPage=which;for(const p of ['home','transactions','accounts'])el('page-'+p).classList.toggle('is-hidden',p!==which);document.querySelectorAll('[data-nav]').forEach(n=>n.classList.toggle('active',n.dataset.nav===which));window.scrollTo(0,0)}
  function openDialog(id){el(id).showModal()}
  function closeDialog(id){el(id).close()}
- let editingBasis=null;
+ el('linkRefunds').addEventListener('click',()=>{
+   openMonthHistory(el('homeMonth').value);
+   el('filterType').value='pending';
+   renderTransactions();
+ });
+ const amountText=cents=>String(cents/100).replace('.',',');
+ const parseAmount=value=>{
+   const raw=value.trim().replace(',','.');
+   return /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)?Number(raw):0;
+ };
+ const previousTx=()=>ledger().byId.get(editingTxn);
+ let refundRows=[];
+ function readRows(){
+   return [...el('allocations').children].map(row=>({
+     expenseId:row.querySelector('select').value,
+     amount:parseAmount(row.querySelector('input').value)
+   }));
+ }
+ function available(t){
+   const old=previousTx()?.allocations?.find(p=>p.expenseId===t.id);
+   return toCents(t.amount)-(ledger().paid.get(t.id)||0)+toCents(old?.amount||0);
+ }
+ function renderLinks(){
+   const date=el('transactionDate').value;
+   const split=refundRows.length>1;
+   const expenses=txSorted().filter(t=>t.type==='expense'&&t.id!==editingTxn&&t.date<=date&&available(t)>0);
+   const options=expenses.map(t=>{
+     const title=dateLabel(t.date)+' · '+euroCents(available(t))+' · '+txLabel(t)+' · '+nameFor(t.from);
+     return '<option value="'+esc(t.id)+'">'+esc(title)+'</option>';
+   }).join('');
+   const pending=legacy(previousTx())&&!split;
+   const placeholder=pending?'Mantieni senza collegamento':expenses.length?'Scegli una spesa':'Nessuna spesa disponibile';
+   el('allocations').innerHTML=refundRows.map((part,i)=>
+     '<div class="allocation"><select aria-label="Spesa da rimborsare '+(i+1)+'" '+(pending?'':'required')+'>'+
+     '<option value="">'+placeholder+'</option>'+options+'</select><div class="part-note" hidden></div><div class="split-amount" '+(split?'':'hidden')+'>'+
+     '<input type="text" inputmode="decimal" autocomplete="off" maxlength="14" aria-label="Quota in euro '+(i+1)+'" placeholder="Quota in euro" value="'+
+     (part.amount?amountText(toCents(part.amount)):'')+'"><button class="little" type="button" data-remove-part="'+i+'">Rimuovi</button></div></div>'
+   ).join('');
+   [...el('allocations').querySelectorAll('select')].forEach((s,i)=>{s.value=refundRows[i].expenseId;s.selectedIndex=Math.max(0,s.selectedIndex)});
+   showPartNotes();
+   el('addPart').hidden=expenses.length<=refundRows.length;
+   el('refundHint').textContent=!expenses.length?'Nessuna spesa rimborsabile a questa data. Controlla la data o registra prima la spesa.':
+     pending?'Se lasci vuoto, il rimborso resta nel mese di incasso.':
+     split?'Suddividi l’intero importo fra le spese selezionate.':
+     !editingTxn&&state.transactions.some(legacy)?'Incasso già registrato? Usa Movimenti → Da associare per evitare duplicati.':
+     'Il rimborso riduce il costo nel mese della spesa.';
+ }
+ function showPartNotes(){
+   for(const div of el('allocations').children){
+     const t=ledger().byId.get(div.querySelector('select').value);
+     const note=div.querySelector('.part-note');
+     note.hidden=!t;
+     if(!t)continue;
+     const a=state.accounts.find(account=>account.id===t.from);
+     note.textContent=txLabel(t)+' · '+a.name+(a.includeInBudget?'':' (fuori budget)')+' · Rimborsabili '+euroCents(available(t))+' su '+money(t.amount);
+   }
+ }
+ el('allocations').addEventListener('change',showPartNotes);
+ el('addPart').addEventListener('click',()=>{
+   refundRows=readRows();
+   const amount=parseAmount(el('transactionAmount').value);
+   const first=ledger().byId.get(refundRows[0].expenseId);
+   if(first&&refundRows.length===1)refundRows[0].amount=Math.min(available(first),toCents(amount))/100;
+   const rest=toCents(amount)-refundRows.reduce((n,r)=>n+toCents(r.amount),0);
+   refundRows.push({expenseId:'',amount:Math.max(0,rest)/100});
+   renderLinks();showPreview();
+   el('allocations').lastElementChild.querySelector('select').focus();
+ });
+ el('allocations').addEventListener('click',e=>{
+   const remove=e.target.closest('[data-remove-part]');
+   if(!remove)return;
+   refundRows=readRows();
+   refundRows.splice(Number(remove.dataset.removePart),1);
+   renderLinks();showPreview();
+ });
+ el('transactionDate').addEventListener('change',()=>{
+   if(chosenType==='refund'){refundRows=readRows();renderLinks()}
+ });
  function setTxType(typ,opening=false){
+   if(!opening&&typ===chosenType)return;
    if(typ==='transfer' && activeAccounts().length<2)return;
    const origin=el('transactionFrom'),destination=el('transactionTo');
-   // The primary account follows the user's selection across the tabs.
-   // Preserve both sides when editing a saved transfer.
+   const incoming=typ==='income'||typ==='refund';
+   const wasIncoming=chosenType==='income'||chosenType==='refund';
    if(!opening && chosenType!==typ){
-     if(typ==='income' && chosenType==='expense')destination.value=origin.value;
-     if(typ==='expense' && chosenType==='income')origin.value=destination.value;
-     if(typ==='transfer' && chosenType==='income' && destination.value===origin.value){
+     if(chosenType==='refund')refundRows=readRows();
+     if(incoming && chosenType==='expense')destination.value=origin.value;
+     if(typ==='expense' && wasIncoming)origin.value=destination.value;
+     if(typ==='transfer' && wasIncoming && destination.value===origin.value)
        origin.selectedIndex=(destination.selectedIndex+1)%activeAccounts().length;
-     }
    }
    chosenType=typ;
    document.querySelectorAll('[data-type]').forEach(button=>{
      button.classList.toggle('selected',button.dataset.type===typ);
      button.setAttribute('aria-pressed',String(button.dataset.type===typ));
    });
-   el('fromField').classList.toggle('is-hidden',typ==='income');
+   el('fromField').classList.toggle('is-hidden',incoming);
    el('toField').classList.toggle('is-hidden',typ==='expense');
-   el('categoryField').classList.toggle('is-hidden',typ==='transfer');
+   el('categoryField').classList.toggle('is-hidden',typ==='transfer'||typ==='refund');
+   el('dateRow').classList.toggle('wide',typ==='transfer'||typ==='refund');
+   el('refundField').hidden=typ!=='refund';
+   if(typ==='refund')renderLinks();
+   else el('allocations').replaceChildren();
    el('fromLabel').textContent=typ==='transfer'?'Da quale conto?':'Quale conto ha pagato?';
-   el('toLabel').textContent=typ==='transfer'?'Verso quale conto?':'Su quale conto?';
-   origin.required=typ!=='income';
+   el('toLabel').textContent=typ==='transfer'?'Verso quale conto?':typ==='refund'?'Dove hai ricevuto il rimborso?':'Su quale conto?';
+   origin.required=!incoming;
    destination.required=typ!=='expense';
    if(typ==='transfer' && activeAccounts().length>1 && origin.value===destination.value){
      destination.selectedIndex=(origin.selectedIndex+1)%activeAccounts().length;
    }
    const category=el('transactionCategory');
    const previous=category.value;
-   category.required=typ!=='transfer';
+   category.required=typ==='income'||typ==='expense';
    const list=typ==='income'?incomeCategories:expenseCategories;
    category.innerHTML='<option value="">Scegli categoria</option>'+list.map(c=>
      '<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
    if(!opening && list.includes(previous)) category.value=previous;
    showPreview();
  }
- function openTransaction(id=null){
+ function openTransaction(id=null,target=null){
    if(!activeAccounts().length)return openAccount();
    if(id&&state.transactions.some(t=>t.id===id&&touchesClosed(t)))return notify('Movimento di un conto chiuso: storico conservato.');
    editingTxn=id;
-   const t=state.transactions.find(x=>x.id===id);
-   editingBasis=null;
-   el('transactionModalTitle').textContent=t?'Modifica movimento':'Nuovo movimento';
-   el('transactionAmount').value=t?String(t.amount).replace('.',','):'';
+   const t=previousTx();
+   const expense=ledger().byId.get(target);
+   refundRows=t?.allocations?.map(p=>({...p}))||[{expenseId:target||'',amount:0}];
+   el('transactionModalTitle').textContent=t?'Modifica movimento':expense?'Nuovo rimborso':'Nuovo movimento';
+   el('transactionAmount').value=t?amountText(toCents(t.amount)):expense?amountText(available(expense)):'';
    el('transactionDate').value=t?.date||localDate();
    el('transactionNote').value=t?.note||'';
-   const account=t?.from||t?.to||state.lastAccount;
+   const account=t?.from||t?.to||expense?.from||state.lastAccount;
    el('transactionFrom').innerHTML=accountOptions(t?.from||account);
    el('transactionTo').innerHTML=accountOptions(t?.to||account);
-   setTxType(t?.type||'expense',true);
-   if(t && t.type!=='transfer'){
+   setTxType(t?kind(t):expense?'refund':'expense',true);
+   if(t && ['income','expense'].includes(kind(t))){
      const category=el('transactionCategory');
-     if(![...category.options].some(o=>o.value===t.category)){
-       category.innerHTML+='<option value="'+esc(t.category)+'">'+esc(t.category)+'</option>';
-     }
+     if(![...category.options].some(o=>o.value===t.category))category.add(new Option(t.category,t.category));
      category.value=t.category;
    }
    el('transactionError').hidden=true;
    openDialog('transactionModal');
+   el('transactionModal').scrollTop=0;
  }
  function draft(){
-   const raw=el('transactionAmount').value.trim().replace(',','.');
-   const amount=/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)?Number(raw):0;
-   return {
-     type:chosenType,amount,date:el('transactionDate').value,
-     from:chosenType==='income'?null:el('transactionFrom').value,
-     to:chosenType==='expense'?null:el('transactionTo').value
-   };
+   const amount=parseAmount(el('transactionAmount').value);
+   const t={type:chosenType,amount,date:el('transactionDate').value,
+     from:chosenType==='income'||chosenType==='refund'?null:el('transactionFrom').value,
+     to:chosenType==='expense'?null:el('transactionTo').value};
+   if(chosenType==='refund'){
+     const parts=readRows();
+     t.category='Rimborsi';
+     if(parts.length===1&&!parts[0].expenseId&&legacy(previousTx()))t.type='income';
+     else{
+       if(parts.length===1)parts[0].amount=amount;
+       t.allocations=parts;
+     }
+   }
+   return t;
+ }
+ function refundSummary(t,book){
+   if(legacy(t))return 'Rimborso nel mese di incasso · Residuo '+euroCents(book.budgetFor(t.date.slice(0,7)).left);
+   const months=new Set(t.allocations.map(part=>book.byId.get(part.expenseId).date.slice(0,7)));
+   return [...months].map(k=>{
+     const b=book.budgetFor(k);
+     return monthLabel(k)+' · Spese nette '+euroCents(b.spent)+' · Residuo '+euroCents(b.left);
+   }).join(' / ')+(book.history.get(t.id)?.outside?' · Spesa fuori budget':'');
  }
  function showPreview(){
-   const box=el('budgetPreview');
-   const t=draft();
+   const box=el('budgetPreview'),t=draft();
    el('transactionError').hidden=true;
    box.hidden=true;
-   if(!t.amount || t.amount>1000000000 || !idsAccountValid(t,state.accounts))return;
-   if(!validDate(t.date))return;
+   if(!t.amount || t.amount>1e9 || !idsAccountValid(t,state.accounts)||!validDate(t.date))return;
    const key=t.date.slice(0,7);
-   // Ricalcola la base solo quando cambiano il mese o l'archivio.
-   if(!editingBasis || editingBasis.key!==key || editingBasis.data!==state){
-     const before=budgetFor(key);
-     const without={...before};
-     budgetEntry(without,state.transactions.find(x=>x.id===editingTxn),-1);
-     editingBasis={key,data:state,before,without};
-   }
-   const original=state,cache=ledgerCache;
-   let after;
-   try{state={...state,transactions:[...state.transactions.filter(x=>x.id!==editingTxn),{...t,id:editingTxn||'preview',created:state.transactions.find(x=>x.id===editingTxn)?.created??Date.now()}]};after=budgetFor(key);}finally{state=original;ledgerCache=cache;}
-   box.textContent=budgetMessage(editingBasis.before,after,t);
-   box.hidden=false;
+   const item={...t,id:editingTxn||uid(),created:previousTx()?.created??Date.now()};
+   if(kind(t)==='refund'&&t.date>localDate())return formError('transactionError','Registra il rimborso quando lo ricevi.');
+   if(t.allocations?.some(p=>!p.expenseId))return;
+   try{
+     const transactions=[...state.transactions.filter(x=>x.id!==editingTxn),item];
+     const book=GraphiteBudget.build({...state,transactions},localDate());
+     box.textContent=kind(t)==='refund'?refundSummary(item,book):budgetMessage(budgetFor(key),book.budgetFor(key),t);
+     box.hidden=false;
+   }catch(e){formError('transactionError',e.message)}
  }
  for(const event of ['input','change'])el('transactionForm').addEventListener(event,showPreview);
  function formError(id,message){
@@ -542,7 +586,8 @@
    if(!validDate(t.date))return fail('Seleziona una data valida.');
    if(t.type==='transfer'&&t.from===t.to)return fail('Seleziona due conti diversi.');
    if(!idsAccountValid(t,activeAccounts()))return fail('Seleziona un conto valido.');
-   const category=t.type==='transfer'?'Giroconto':el('transactionCategory').value;
+   if(kind(t)==='refund'&&t.date>localDate())return fail('Registra il rimborso quando lo ricevi.');
+   const category=t.category||(t.type==='transfer'?'Giroconto':el('transactionCategory').value);
    if(!category)return fail('Scegli una categoria.');
    const previous=state.transactions.find(x=>x.id===editingTxn);
    const item={
@@ -550,12 +595,13 @@
      category,note:el('transactionNote').value.trim().slice(0,120),created:previous?.created??Date.now()
    };
    const transactions=editingTxn?state.transactions.map(x=>x.id===editingTxn?item:x):[...state.transactions,item];
+   try{GraphiteBudget.links(transactions)}catch(err){return fail(err.message)}
    const key=item.date.slice(0,7);
    const before=budgetFor(key);
    if(!await commit({...state,transactions,lastAccount:t.from||t.to}))return fail(saveFailure);
    closeDialog('transactionModal');
+   if(kind(item)==='refund')return notify('Rimborso salvato · '+refundSummary(item,ledger()));
    const text=t.type==='income' && before.included.has(t.to)?'Entrata su '+nameFor(t.to):editingTxn?'Movimento aggiornato':'Movimento salvato';
-   editingBasis=null;
    notify(text+' · '+budgetMessage(before,budgetFor(key),t));
  });
  let accountSaving=false;
@@ -664,9 +710,12 @@
    const del=e.target.closest('[data-delete-tx]');
    const account=e.target.closest('[data-edit-account]');
    const month=e.target.closest('[data-month]');
+   const link=e.target.closest('[data-refund]');
+   if(link)openTransaction(null,link.dataset.refund);
    if(edit) openTransaction(edit.dataset.editTx);
    if(account) openAccount(account.dataset.editAccount);
    if(month) openMonthHistory(month.dataset.month);
+   if(del&&ledger().paid.has(del.dataset.deleteTx))return notify('Questa spesa ha rimborsi collegati. Modifica prima i rimborsi.');
    if(del && window.confirm('Eliminare questo movimento?')){
      if(!inForeground()) return;
      const target=state.transactions.find(t=>t.id===del.dataset.deleteTx);

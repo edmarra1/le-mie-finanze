@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src https://edmarra1.github.io/le-mie-finanze/icon-192.png https://edmarra1.github.io/le-mie-finanze/icon-512.png; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#181818" media="(prefers-color-scheme: dark)"><meta name="description" content="Gestisci spese, entrate, conti bancari e contanti, in modo semplice e privato.">
+<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#181818" media="(prefers-color-scheme: dark)"><meta name="description" content="Gestisci spese, entrate, rimborsi, conti bancari e contanti, in modo semplice e privato.">
 
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-180.png">
@@ -139,12 +139,67 @@ summary:focus-visible {outline:2px solid currentColor;outline-offset:2px}
 .app{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(125px + env(safe-area-inset-bottom));padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}
 .filter-bar input,.filter-bar select,.period{font-size:16px}
 html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:inherit;padding:0;text-align:inherit;cursor:pointer}.balance-toggle:focus-visible{outline:2px solid currentColor}.round svg{width:22px;height:22px}.btn:disabled{opacity:.45;cursor:default}.account-full .account-side .balance-toggle{margin-top:0}.hero-amount.balance-toggle{display:block}.account-amount.balance-toggle{display:block}
+/* Graphite 1.2.0 */
+.flow-panel,.autonomy-panel,.budget-panel{margin-bottom:13px}
+.metric-heading,.progress-label,.tx-detail{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.metric-heading strong{font-size:21px;letter-spacing:-.65px;line-height:1.2;overflow-wrap:anywhere}
+.metric-heading .stat-value{margin:0}
+.flows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 0}
+.flows span,.progress-label,.metric-note,.field-hint{font-size:12px;color:var(--sub);line-height:1.45}
+.flows strong{display:block;font-size:clamp(13px,3.8vw,16px);letter-spacing:-.35px;margin-top:3px;overflow-wrap:anywhere}
+.progress-label{margin-top:7px}
+.metric-note{margin:9px 0 0}
+#budgetFormula{font-size:12px;margin:5px 0 9px}
+.budget-meta{background:var(--blue-soft);padding:11px 12px;border-radius:12px;margin:12px 0}
+.budget-meta strong{font-size:clamp(17px,5vw,22px)}
+.budget-meta>div:last-child{text-align:right}
+.budget-details{border:0;padding:0}
+.budget-details summary{padding:12px 0 2px;min-height:36px}
+.budget-details .base-line{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:4px 0 6px;padding:8px 0;font-weight:700}
+#unassigned{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;color:var(--sub);font-size:12px;line-height:1.45}
+#linkRefunds{display:block;min-height:36px}
+#annualChart .monthrow{grid-template-columns:27px repeat(3,minmax(0,1fr));gap:6px;padding:9px 3px;font-size:clamp(11.5px,3.2vw,14px)}
+.year-sums{padding-left:33px;gap:6px}
+.year-sums strong{font-size:clamp(12px,3.2vw,15px)}
+.tx-detail{grid-column:1/-1;align-items:center;color:var(--sub);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.tx-detail button{margin-left:auto}
+.tx-sub{white-space:normal;overflow-wrap:anywhere}
+#transactionTabs{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+#transactionTabs.single{grid-template-columns:repeat(3,minmax(0,1fr))}
+#transactionTabs button{font-size:clamp(12px,3.3vw,14px);padding:6px 1px}
+#dateRow.wide{grid-template-columns:minmax(0,1fr)}
+#allocations,.allocation{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#allocations{min-width:0}
+#refundField{grid-template-columns:minmax(0,1fr)}
+#refundField select{padding-right:21px;text-overflow:ellipsis}
+.split-amount{display:flex;gap:8px}
+#addPart{justify-self:start;min-height:36px}
+@media(max-width:355px){#transactionTabs:not(.single){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){
+ .flow-panel,.autonomy-panel,.budget-panel,.year-panel{padding:14px 12px}
+ .metric-heading strong{font-size:19px}
+ .metric-heading h2{font-size:16px}
+}
+@media(max-width:360px){
+ .app{padding-left:max(11px,env(safe-area-inset-left));padding-right:max(11px,env(safe-area-inset-right))}
+ .flows{gap:4px}
+ .metric-heading strong{font-size:17px}
+ .metric-heading h2{font-size:15px}
+ .main-head h1{font-size:20px}
+}
+.part-note{font-size:13px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.linked-refunds summary{padding:5px 0}
+#transactionModal .modal-head{position:sticky;top:0;z-index:1;background:var(--paper);border-bottom:1px solid var(--line);padding:11px 16px}
+#transactionModal input,#transactionModal select{scroll-margin:64px 0 16px}
+#transactionModal .form-fields{gap:11px}
+#transactionModal .modal-body{padding-top:12px}
+#transactionTabs{margin-bottom:13px}
 </style>
 </head>
 <body>
 <main class="app">
  <header class="top">
-  <div class="brand"><div class="logo">€</div><div><div class="brand-name">Le mie finanze</div><div class="brand-caption">Graphite · PWA 1.1.9</div></div></div>
+  <div class="brand"><div class="logo">€</div><div><div class="brand-name">Le mie finanze</div><div class="brand-caption">Graphite · PWA 1.2.0</div></div></div>
   <div class="shortcuts">
    <button class="round" id="privacyToggle" type="button" aria-label="Nascondi saldi" aria-pressed="false"></button><button class="round" id="backupShortcut" aria-label="Backup e impostazioni" title="Backup e impostazioni">⚙</button></div>
  </header>
@@ -177,37 +232,55 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
     <h2 id="periodTitle"></h2>
     <button id="goToday" class="link-button" hidden>Mese corrente</button>
   </div>
-  <div class="stats">
-   <div class="stat"><div class="stat-icon">↗️</div><div class="stat-label">Entrate</div><div class="stat-value positive" id="incomeStat">0 €</div></div>
-   <div class="stat"><div class="stat-icon">↘️</div><div class="stat-label">Uscite</div><div class="stat-value negative" id="expenseStat">0 €</div></div>
-   <div class="stat"><div class="stat-icon">⚖️</div><div class="stat-label">Differenza</div><div class="stat-value" id="netStat">0 €</div></div>
-  </div>
+  <section class="panel flow-panel" aria-labelledby="flowTitle">
+   <div class="metric-heading"><h2 id="flowTitle">Bilancio mensile</h2><strong id="netStat"></strong></div>
+   <div class="flows">
+    <div><span>Entrate</span><strong class="positive" id="incomeStat"></strong></div>
+    <div><span>Rimborsi</span><strong id="refundStat"></strong></div>
+    <div><span>Uscite</span><strong class="negative" id="expenseStat"></strong></div>
+   </div>
+   <p class="metric-note">Entrate + rimborsi − uscite su tutti i conti. Giroconti esclusi.</p>
+  </section>
   <section class="panel budget-panel" aria-labelledby="budgetTitle">
-   <div class="budget-head">
+   <div class="metric-heading">
     <h2 id="budgetTitle">Budget mensile</h2>
-    <span id="budgetWhen"></span>
+    <strong id="budgetValue" aria-live="polite"></strong>
    </div>
-   <div id="budgetValue" class="budget-value" aria-live="polite"></div>
-   <p class="subtitle" id="budgetFormula"></p>
-   <div class="budget-math">
-    <div><span>Quota iniziale</span><strong id="budgetShare"></strong></div>
-    <b id="budgetOperator" aria-hidden="true">+</b>
-    <div><span id="budgetIncomeCaption">Entrate del mese</span><strong id="budgetIncome" class="positive"></strong></div>
-   </div>
+   <p id="budgetFormula"></p>
    <div class="budget-meta">
-    <div><span id="budgetSpentCaption">Spese del mese</span><strong id="budgetSpent"></strong></div>
-    <div><span id="balanceCaption">Residuo</span><strong id="budgetLeft"></strong></div>
+    <div><span>Spese nette</span><strong id="budgetSpent"></strong></div>
+    <div><span>Budget residuo</span><strong id="budgetLeft"></strong></div>
    </div>
    <div class="track" aria-hidden="true"><div class="bar" id="budgetBar"></div></div>
+   <div class="progress-label"><span id="budgetWhen"></span><span id="statusBudget"></span></div>
+   <p id="budgetGap" class="metric-note" hidden>Hai incassato più di quanto hai pagato, ma le spese nette superano la quota mensile dei conti inclusi.</p>
+   <p id="budgetLater" class="metric-note" hidden></p>
+   <div id="unassigned" hidden>
+    <span id="unassignedText"></span>
+    <button class="link-button" id="linkRefunds" type="button">Associa alle spese ›</button>
+   </div>
    <details class="budget-details">
     <summary>Come viene calcolato</summary>
     <div><span>Saldo a inizio mese</span><strong id="budgetTotal"></strong></div>
     <div id="budgetExcludedRow"><span id="budgetExcludedName"></span><strong id="budgetExcluded"></strong></div>
-    <div><span>+ Entrate incluse</span><strong id="budgetIncomeTotal"></strong></div>
-    <div id="budgetTransfersRow"><span>Giroconti netti tra conti inclusi ed esclusi</span><strong id="budgetTransfers"></strong></div>
-    <div><span>Base da dividere per 12</span><strong id="budgetBase"></strong></div>
-    <p class="microcopy" id="budgetNote"></p>
+    <div><span>+ Entrate ordinarie incluse</span><strong id="budgetIncomeTotal"></strong></div>
+    <div id="budgetTransfersRow"><span>Giroconti tra conti inclusi ed esclusi</span><strong id="budgetTransfers"></strong></div>
+    <div id="budgetClosuresRow"><span>Chiusure di conti inclusi</span><strong id="budgetClosures"></strong></div>
+    <div class="base-line"><span>Base da dividere per 12</span><strong id="budgetBase"></strong></div>
+    <div><span>Spese lorde incluse</span><strong id="budgetGross"></strong></div>
+    <div><span>− Rimborsi detratti</span><strong id="budgetRefund"></strong></div>
+    <p class="microcopy" id="budgetNote">Il residuo è il budget mensile meno le spese nette. Un rimborso riduce la spesa nel mese e sul conto di origine, anche se arriva dopo o su un altro conto. L’incasso compare nel bilancio alla data effettiva e non si somma alle entrate ordinarie.</p>
+    <p class="microcopy">Per i vecchi rimborsi senza collegamento contano il conto e il mese di incasso, fino ad azzerare le spese incluse. Associali per attribuirli alla spesa corretta.</p>
     <button class="link-button" id="budgetAccountsLink" type="button" data-nav="accounts">Scegli i conti</button>
+   </details>
+  </section>
+  <section class="panel autonomy-panel" aria-labelledby="autonomyTitle">
+   <div class="metric-heading"><h2 id="autonomyTitle">Autonomia finanziaria</h2><strong id="autonomyValue"></strong></div>
+   <p class="metric-note" id="autonomyNote"></p>
+   <details class="budget-details">
+    <summary>Come viene stimata</summary>
+    <div><span>Liquidità dei conti inclusi</span><strong id="autonomyCash"></strong></div>
+    <p class="microcopy">Liquidità a fine mese, o a oggi per il mese corrente, divisa per la spesa netta media dei conti inclusi. La media copre fino a 12 mesi conclusi dal primo movimento, anche quelli senza spese. Nel primo mese la stima è provvisoria. Non presuppone entrate future.</p>
    </details>
   </section>
   <section class="panel year-panel" aria-labelledby="chartTitle">
@@ -215,8 +288,9 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
     <h2 id="chartTitle">Andamento annuale</h2>
     <select id="yearSelect" aria-label="Anno da visualizzare"></select>
    </div>
-   <div class="year-sums">
+   <div class="year-sums flows">
     <div><span>Entrate</span><strong id="yearIncome" class="positive"></strong></div>
+    <div><span>Rimborsi</span><strong id="yearRefund"></strong></div>
     <div><span>Uscite</span><strong id="yearExpense" class="negative"></strong></div>
    </div>
    <p id="yearLabel" class="microcopy"></p>
@@ -227,20 +301,20 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
   <div class="accounts" id="homeAccounts"></div>
   <div class="section-head"><h2 id="recentTitle">Movimenti del mese</h2><button class="link-button" id="monthHistory">Vedi tutti ›</button></div>
   <div class="panel"><div id="recentTransactions"></div></div>
-  <div class="section-head"><h2>Dove spendi</h2><span class="subtitle">Mese selezionato</span></div>
+  <div class="section-head"><h2>Uscite per categoria</h2><span class="subtitle">Importi lordi</span></div>
   <div class="panel"><div class="breakdown" id="breakdown"></div></div>
   </div>
  </section>
  <section id="page-transactions" class="is-hidden">
-  <div class="page-head"><div><h1>Movimenti</h1><p class="subtitle">Entrate, uscite e giroconti</p></div></div>
+  <div class="page-head"><div><h1>Movimenti</h1><p class="subtitle">Entrate, uscite, rimborsi e giroconti</p></div></div>
   <section class="panel" id="firstTransactionGuide" hidden>
    <h2>Prima aggiungi un conto</h2>
    <p>Potrai registrare subito spese ed entrate. Con due conti potrai anche fare giroconti.</p>
    <button id="transactionFirstAccount" class="btn primary" type="button">Aggiungi conto</button>
   </section>
   <div id="transactionList">
-  <div class="filter-bar"><input type="month" id="filterMonth" aria-label="Filtra per mese"><select id="filterType" aria-label="Filtra per tipo"><option value="all">Tutti i tipi</option><option value="expense">Uscite</option><option value="income">Entrate</option><option value="transfer">Giroconti</option></select><select id="filterAccount" aria-label="Filtra per conto"></select><input id="filterText" type="search" placeholder="Cerca descrizione o categoria…" aria-label="Cerca movimenti"></div>
-  <p class="status-text" id="transactionCount"></p><div class="panel"><div id="allTransactions"></div></div>
+  <div class="filter-bar"><input type="month" id="filterMonth" aria-label="Filtra per mese"><select id="filterType" aria-label="Filtra per tipo"><option value="all">Tutti i tipi</option><option value="expense">Uscite</option><option value="income">Entrate</option><option value="refund">Rimborsi</option><option value="pending">Da associare</option><option value="transfer">Giroconti</option></select><select id="filterAccount" aria-label="Filtra per conto"></select><input id="filterText" type="search" placeholder="Cerca descrizione o categoria…" aria-label="Cerca movimenti"></div>
+  <p class="status-text" id="transactionCount"></p><div class="panel"><div id="allTransactions"></div><button class="btn block" id="showMore" hidden>Mostra altri movimenti</button></div>
   </div>
  </section>
  <section id="page-accounts" class="is-hidden">
@@ -248,7 +322,7 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
   <p id="accountIntro" class="microcopy account-intro">Tocca Modifica per scegliere quali conti includere nel budget mensile. Il saldo totale comprende sempre tutti i conti.</p>
   <p class="microcopy account-intro" id="noAccountsIntro" hidden>Non hai ancora conti. Tocca ＋ Conto per iniziare oppure importa un backup.</p>
   <div class="panel" id="allAccounts"></div>
-  <div class="panel"><h2>Protezione archivio locale</h2><p id="archiveStatus" class="microcopy" role="status"></p><p id="persistenceStatus" class="microcopy" role="status" aria-live="polite">Verifica della persistenza in corso…</p><button id="requestPersistence" class="btn" type="button" disabled>Richiedi protezione archivio</button><p class="microcopy">La persistenza protegge dalla rimozione automatica per liberare spazio, non dalla cancellazione manuale. Conserva backup regolari.</p></div><div class="panel"><h2>Backup dei dati</h2><p class="microcopy">I dati restano su questo dispositivo, senza collegamenti alle banche. Esporta ogni giorno una copia protetta fuori dal browser. Le copie locali non proteggono dalla cancellazione completa dei dati del browser.</p><div class="tools"><button class="tool-button" id="exportBtn"><span>📤 Esporta backup <small>Salva tutti i conti e i movimenti in un file JSON</small></span><b>›</b></button><button class="tool-button" id="exportProtectedBtn"><span>🔒 Esporta backup protetto <small>Facoltativo, con password non recuperabile</small></span><b>›</b></button><button class="tool-button" id="importBtn"><span>📥 Importa backup <small>Ripristina un file salvato in precedenza</small></span><b>›</b></button></div><div class="privacy-note">I dati restano su questo dispositivo. Chi può usare il telefono sbloccato può aprire l’app. L’archivio locale è cifrato automaticamente, senza password. Il backup standard è in chiaro: conservalo in una cartella privata. Non cancellare i dati del browser senza un backup.</div></div>
+  <div class="panel"><h2>Protezione archivio locale</h2><p id="archiveStatus" class="microcopy" role="status"></p><p id="persistenceStatus" class="microcopy" role="status" aria-live="polite">Verifica della persistenza in corso…</p><button id="requestPersistence" class="btn" type="button" disabled>Richiedi protezione archivio</button><p class="microcopy">La persistenza protegge dalla rimozione automatica per liberare spazio, non dalla cancellazione manuale. Conserva backup regolari.</p></div><div class="panel"><h2>Backup dei dati</h2><p class="microcopy">I dati restano su questo dispositivo, senza collegamenti alle banche. Per ripristinare i rimborsi collegati usa Graphite 1.2.0 o successiva. Esporta ogni giorno una copia protetta fuori dal browser. Le copie locali non proteggono dalla cancellazione completa dei dati del browser.</p><div class="tools"><button class="tool-button" id="exportBtn"><span>📤 Esporta backup <small>Salva tutti i conti e i movimenti in un file JSON</small></span><b>›</b></button><button class="tool-button" id="exportProtectedBtn"><span>🔒 Esporta backup protetto <small>Facoltativo, con password non recuperabile</small></span><b>›</b></button><button class="tool-button" id="importBtn"><span>📥 Importa backup <small>Ripristina un file salvato in precedenza</small></span><b>›</b></button></div><div class="privacy-note">I dati restano su questo dispositivo. Chi può usare il telefono sbloccato può aprire l’app. L’archivio locale è cifrato automaticamente, senza password. Il backup standard è in chiaro: conservalo in una cartella privata. Non cancellare i dati del browser senza un backup.</div></div>
  </section>
 </main>
 <button class="fab" id="fab" aria-label="Aggiungi movimento">＋</button>
@@ -258,10 +332,16 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
  <button class="nav-button" data-nav="accounts"><span class="nav-icon">▣</span>Conti</button>
 </div></nav>
 <dialog class="modal" id="transactionModal"><div class="modal-head"><h2 id="transactionModalTitle">Nuovo movimento</h2><button class="close" data-close="transactionModal" aria-label="Chiudi">×</button></div>
- <div class="modal-body"><div class="choice-tabs" id="transactionTabs"><button type="button" class="selected" data-type="expense">↘ Uscita</button><button type="button" data-type="income">↗ Entrata</button><button type="button" id="transferTab" data-type="transfer">⇄ Giroconto</button></div>
+ <div class="modal-body"><div class="choice-tabs" id="transactionTabs"><button type="button" class="selected" data-type="expense">Uscita</button><button type="button" data-type="income">Entrata</button><button type="button" data-type="refund">Rimborso</button><button type="button" id="transferTab" data-type="transfer">Giroconto</button></div>
  <form id="transactionForm" class="form-fields">
   <div class="field"><label for="transactionAmount">Importo in euro</label><input id="transactionAmount" type="text" maxlength="14" required inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
-  <div class="field-row"><div class="field"><label for="transactionDate">Data</label><input id="transactionDate" type="date" required></div><div class="field" id="categoryField"><label for="transactionCategory">Categoria</label><select id="transactionCategory"></select></div></div>
+  <div class="field-row" id="dateRow"><div class="field"><label for="transactionDate">Data</label><input id="transactionDate" type="date" required></div><div class="field" id="categoryField"><label for="transactionCategory">Categoria</label><select id="transactionCategory"></select></div></div>
+  <div class="field" id="refundField" hidden>
+    <label id="allocationLabel">Spesa da rimborsare</label>
+    <div id="allocations" role="group" aria-labelledby="allocationLabel"></div>
+    <div id="refundHint" class="field-hint"></div>
+    <button type="button" class="link-button" id="addPart">＋ Ripartisci su un’altra spesa</button>
+  </div>
   <div class="field" id="fromField"><label for="transactionFrom" id="fromLabel">Da quale conto?</label><select id="transactionFrom" required></select></div>
   <div class="field is-hidden" id="toField"><label for="transactionTo" id="toLabel">A quale conto?</label><select id="transactionTo"></select></div>
   <div class="field"><label for="transactionNote">Descrizione (facoltativa)</label><input id="transactionNote" maxlength="120" type="text" placeholder="Es. Spesa settimanale"></div>
@@ -284,7 +364,8 @@ html{background:var(--bg)}.balance-toggle{border:0;background:transparent;color:
 <input id="fileImport" type="file" accept="application/json,.json" class="is-hidden">
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="./vault.js"></script>
-<script src="./app.js"></script>
+<script src="./budget.js?v=1.2.0"></script>
+<script src="./app.js?v=1.2.0"></script>
 <script src="./pwa.js" defer></script>
 </body>
 </html>
